@@ -54,6 +54,11 @@ $compileOptions = @('-std=gnu11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-
 & wsl.exe -d $Distro -- $compiler @compileOptions
 if ($LASTEXITCODE -ne 0) { throw 'Denial native launcher build failed' }
 
+$cxx = (LinuxPath $toolchain) + '/aarch64-buildroot-linux-gnu-g++'
+$supervisor = LinuxPath "$stage/assets/display-session"
+& wsl.exe -d $Distro -- $cxx -std=c++11 -O2 -Wall -Wextra -Werror -static-libstdc++ -static-libgcc (LinuxPath "$project/display-session.cpp") -o $supervisor
+if ($LASTEXITCODE -ne 0) { throw 'Denial display supervisor build failed' }
+
 Push-Location $stage
 try {
     & $node "$cliRoot/src/cli.js" -c -q -p

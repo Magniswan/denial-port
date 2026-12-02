@@ -1,0 +1,288 @@
+// Adapted from the RK3562 Flutter AMR's exclusive display supervisor.
+// No service/configuration files are changed. A separate recovery process
+// restores the original guardian even if this supervisor is killed.
+#include "session_policy.h"
+#include <sys/file.h>
+#include <sys/ioctl.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
+#include <poll.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <unistd.h>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <chrono>
+#include <iterator>
+
+namespace {
+volatile sig_atomic_t stopping = 0;
+void stop_signal(int) { stopping = 1; }
+long long now_ms() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+std::string read_file(const std::string& path) {
+  std::ifstream in(path.c_str());
+  return std::string(std::istreambuf_iterator<char>(in), {});
+}
+bool write_file(const std::string& path, const std::string& value) {
+  int fd = open(path.c_str(), O_WRONLY | O_CLOEXEC);
+  if (fd < 0) return false;
+  bool ok = write(fd, value.data(), value.size()) == static_cast<ssize_t>(value.size());
+  close(fd);
+  return ok;
+}
+struct Process {
+  pid_t pid = -1, parent = -1;
+  unsigned long long start = 0;
+  char state = 0;
+};
+Process process(pid_t pid) {
+  Process result;
+  std::string stat = read_file("/proc/" + std::to_string(pid) + "/stat");
+  size_t end = stat.rfind(')');
+  if (end == std::string::npos) return result;
+  std::istringstream in(stat.substr(end + 2));
+  in >> result.state >> result.parent;
+  std::string field;
+  for (int number = 5; number < 22; ++number) in >> field;
+  if (in >> result.start) result.pid = pid;
+  return result;
+}
+bool same(const Process& p) {
+  Process live = process(p.pid);
+  return p.pid > 1 && p.start && live.start == p.start;
+}
+bool alive(const Process& p) { return same(p) && process(p.pid).state != 'Z'; }
+bool send_signal(const Process& p, int sig) {
+  return same(p) && kill(p.pid, sig) == 0;
+}
+bool command_is(const Process& p, const char* command) {
+  std::string cmd = read_file("/proc/" + std::to_string(p.pid) + "/cmdline");
+  return cmd.find(command) != std::string::npos;
+}
+bool matches_exe(const Process& p, const char* path) {
+  char target[256] = {};
+  auto exe = "/proc/" + std::to_string(p.pid) + "/exe";
+  return readlink(exe.c_str(), target, sizeof(target) - 1) > 0 && !strcmp(target, path);
+}
+bool stopped(const Process& p) { char s = process(p.pid).state; return s == 'T' || s == 't'; }
+bool pause_process(const Process& p) {
+  if (!send_signal(p, SIGSTOP)) return false;
+  for (int i = 0; i < 100; ++i) {
+    if (stopped(p)) return true;
+    usleep(10000);
+  }
+  return false;
+}
+bool wait_dead(const Process& p, int timeout_ms) {
+  long long deadline = now_ms() + timeout_ms;
+  while (alive(p) && now_ms() < deadline) usleep(20000);
+  return !alive(p);
+}
+void stop_runner(const Process& runner) {
+  if (!same(runner)) return;
+  // The child creates its own group before exec. Never signal a numeric group
+  // unless its leader still matches the recorded start time.
+  kill(-runner.pid, SIGCONT);
+  kill(-runner.pid, SIGTERM);
+  long long deadline = now_ms() + 8000;
+  while (kill(-runner.pid, 0) == 0 && now_ms() < deadline) {
+    // A zombie wrapper may still have live descendants in its group.
+    if (!alive(runner)) { usleep(200000); break; }
+    usleep(20000);
+  }
+  if (same(runner) && kill(-runner.pid, 0) == 0) kill(-runner.pid, SIGKILL);
+}
+void screen_restore(int brightness) {
+  write_file("/sys/class/backlight/backlight/bl_power", "0\n");
+  write_file("/sys/class/backlight/backlight/brightness", std::to_string(brightness) + "\n");
+}
+int key_device(const char* path, const char* expected_name, unsigned key) {
+  int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) return -1;
+  char name[128] = {};
+  unsigned char bits[(KEY_MAX + 8) / 8] = {};
+  if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) < 0 ||
+      std::strcmp(name, expected_name) ||
+      ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(bits)), bits) < 0 ||
+      !(bits[key / 8] & (1 << (key % 8)))) {
+    close(fd);
+    return -1;
+  }
+  return fd;
+}
+bool touch_file(const std::string& path) {
+  int fd = open(path.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+  if (fd < 0) return false;
+  close(fd);
+  return true;
+}
+void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
+             int brightness, int lock_fd) {
+  setsid();
+  signal(SIGINT, SIG_IGN);
+  signal(SIGTERM, SIG_IGN);
+  Process runner;
+  size_t received = 0;
+  while (received < sizeof(runner)) {
+    ssize_t n = read(pipe_fd, reinterpret_cast<char*>(&runner) + received,
+                     sizeof(runner) - received);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) break;
+    received += static_cast<size_t>(n);
+  }
+  char unused;
+  while (read(pipe_fd, &unused, 1) < 0 && errno == EINTR) {}
+  if (received == sizeof(runner)) stop_runner(runner);
+  // runDictPen counts exits and can reboot after repeated kills. Discard only
+  // this stopped wrapper after its miniapp has exited, then let its original
+  // guardian start a fresh wrapper. The crash counter path never executes.
+  if (!alive(miniapp) && same(wrapper) && stopped(wrapper)) {
+    send_signal(wrapper, SIGKILL);
+    std::fprintf(stderr, "DENIAL_SESSION_WRAPPER_REPLACED pid=%d\n", wrapper.pid);
+  } else if (stopped(wrapper)) {
+    send_signal(wrapper, SIGCONT);
+  }
+  if (stopped(guardian)) send_signal(guardian, SIGCONT);
+  screen_restore(brightness);
+  std::fprintf(stderr, "DENIAL_SESSION_RESTORED guardian=%d\n", guardian.pid);
+  close(pipe_fd);
+  close(lock_fd);
+  _exit(0);
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  setvbuf(stderr, nullptr, _IONBF, 0);
+  if (argc < 2) return 2;
+  struct utsname machine = {};
+  if (uname(&machine) || std::strcmp(machine.machine, "aarch64") ||
+      std::strcmp(machine.release, "5.10.160") || geteuid() != 0 ||
+      read_file("/proc/device-tree/compatible").find("rockchip,rk3562-orange") == std::string::npos) {
+    std::fprintf(stderr, "DENIAL_SESSION_FATAL unsupported device\n");
+    return 92;
+  }
+  Process miniapp = process(getppid());
+  // JSAPI execs run.sh -> this supervisor, so its parent is the live miniapp.
+  Process wrapper = process(miniapp.parent);
+  Process guardian = process(wrapper.parent);
+  if (!matches_exe(miniapp, "/usr/bin/miniapp") ||
+      !command_is(wrapper, "/usr/bin/runDictPen") ||
+      !command_is(guardian, "/usr/bin/guardian_run") ||
+      !command_is(guardian, "/usr/bin/runDictPen") ||
+      !alive(miniapp) || !alive(wrapper) || !alive(guardian) ||
+      stopped(wrapper) || stopped(guardian)) {
+    std::fprintf(stderr, "DENIAL_SESSION_FATAL unrecognized miniapp guardian chain\n");
+    return 93;
+  }
+  int lock_fd = open("/tmp/flutter-standalone.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+  if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB)) return 94;
+  int home = key_device("/dev/input/by-path/adc-keys", "adc-keys", KEY_HOME);
+  int power = key_device("/dev/input/by-path/rk805-pwrkey", "rk805 pwrkey", KEY_POWER);
+  int brightness = std::atoi(read_file("/sys/class/backlight/backlight/brightness").c_str());
+  if (home < 0 || power < 0 || brightness <= 0) {
+    std::fprintf(stderr, "DENIAL_SESSION_FATAL key/backlight profile unavailable\n");
+    return 95;
+  }
+  char session_dir[] = "/tmp/denial-session-XXXXXX";
+  if (!mkdtemp(session_dir)) return 96;
+  const std::string ready = std::string(session_dir) + "/ready";
+  const std::string released = std::string(session_dir) + "/released";
+  setenv("DENIAL_SESSION_READY", ready.c_str(), 1);
+  setenv("DENIAL_SESSION_RELEASED", released.c_str(), 1);
+  int recovery_pipe[2];
+  if (pipe2(recovery_pipe, O_CLOEXEC)) return 96;
+  pid_t recovery = fork();
+  if (recovery < 0) return 96;
+  if (recovery == 0) {
+    close(recovery_pipe[1]);
+    close(home);
+    close(power);
+    recover(recovery_pipe[0], miniapp, wrapper, guardian, brightness, lock_fd);
+  }
+  close(recovery_pipe[0]);
+  signal(SIGTERM, stop_signal);
+  signal(SIGINT, stop_signal);
+  signal(SIGPIPE, SIG_IGN);
+  pid_t runner_pid = fork();
+  if (runner_pid == 0) {
+    setpgid(0, 0);
+    signal(SIGTERM, SIG_DFL);
+    signal(SIGINT, SIG_DFL);
+    execv(argv[1], argv + 1);
+    _exit(127);
+  }
+  if (runner_pid < 0) stopping = 1;
+  if (runner_pid > 0) setpgid(runner_pid, runner_pid);
+  Process runner = process(runner_pid);
+  if (write(recovery_pipe[1], &runner, sizeof(runner)) != sizeof(runner)) stopping = 1;
+  bool active = false, screen_off = false;
+  long long deadline = now_ms() + 45000;
+  while (!stopping && alive(runner)) {
+    if (!active && access(ready.c_str(), F_OK) == 0) {
+      // The worker inherits a parent-death signal from the Falcon JSAPI. Once
+      // recovery is armed, survive the deliberate exit of that exact parent.
+      if (prctl(PR_SET_PDEATHSIG, 0) || !alive(miniapp) || stopping ||
+          ioctl(home, EVIOCGRAB, 1) || ioctl(power, EVIOCGRAB, 1) ||
+          !pause_process(guardian) || !pause_process(wrapper) ||
+          !send_signal(miniapp, SIGTERM)) break;
+      if (!wait_dead(miniapp, 3000)) {
+        send_signal(miniapp, SIGKILL);
+        if (!wait_dead(miniapp, 1000)) break;
+      }
+      if (!touch_file(released)) break;
+      active = true;
+      std::fprintf(stderr, "DENIAL_SESSION_ACTIVE miniapp=%d guardian=%d runner=%d\n",
+                   miniapp.pid, guardian.pid, runner_pid);
+    }
+    if (!active && now_ms() > deadline) break;
+    struct pollfd inputs[2] = {{home, POLLIN, 0}, {power, POLLIN, 0}};
+    int count = poll(inputs, 2, 100);
+    if (count < 0 && errno != EINTR) break;
+    for (auto& input : inputs) {
+      if (input.revents & (POLLERR | POLLHUP | POLLNVAL)) stopping = 1;
+      struct input_event event;
+      while (read(input.fd, &event, sizeof(event)) == sizeof(event)) {
+        KeyAction action = session_key_action(event.type, event.code, event.value);
+        if (action == KeyAction::Home) {
+          std::fprintf(stderr, "DENIAL_SESSION_HOME\n");
+          stopping = 1;
+        } else if (active && action == KeyAction::ToggleScreen) {
+          screen_off = !screen_off;
+          if (screen_off) {
+            if (!write_file("/sys/class/backlight/backlight/brightness", "0\n") ||
+                !write_file("/sys/class/backlight/backlight/bl_power", "4\n")) stopping = 1;
+            if (same(runner)) kill(-runner.pid, SIGSTOP);
+          } else {
+            screen_restore(brightness);
+            if (same(runner)) kill(-runner.pid, SIGCONT);
+          }
+          std::fprintf(stderr, "DENIAL_SESSION_SCREEN %s\n", screen_off ? "off" : "on");
+        }
+      }
+    }
+  }
+  stop_runner(runner);
+  int status = 0;
+  if (runner_pid > 0) while (waitpid(runner_pid, &status, 0) < 0 && errno == EINTR) {}
+  close(home);
+  close(power);
+  close(recovery_pipe[1]);
+  while (waitpid(recovery, nullptr, 0) < 0 && errno == EINTR) {}
+  unlink(ready.c_str());
+  unlink(released.c_str());
+  rmdir(session_dir);
+  close(lock_fd);
+  if (stopping) return 0;
+  if (runner_pid < 0) return 97;
+  return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}

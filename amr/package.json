@@ -1,7 +1,7 @@
 {
   "name": "Denial RK3562",
   "appid": "8001779591038452",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Denial v0.6.9 desktop pilot for the RK3562 dictionary pen",
   "icon": "icon.png",
   "quickjs": { "version": "20200705", "bigNum": false },

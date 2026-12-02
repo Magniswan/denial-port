@@ -37,8 +37,8 @@ dist/delivery/ 准备运行时的 SHA256SUMS、对应源码索引和 Flutter 引
 
     powershell -ExecutionPolicy Bypass -File tools/build-amr.ps1
 
-产物为 dist/8001779591038452.0_1_1.amr，Falcon 启动页为 index。安装后可在
-应用内检查运行环境。试运行先做 DRM 原子提交检查，成功后启动 Denial 桌面 25 秒。
-若当前 Falcon 会话占用了显示设备，试运行会退出并显示错误。该版本在 RK3562
-Orange 固件上验证了 gzip 解包和 Denial Flutter AOT 引擎加载。桌面出画和触控
-仍需验证，当前固件由 Falcon 持有 DRM master。
+产物为 dist/8001779591038452.0_1_2.amr，Falcon 启动页为 index。检查环境会
+加载 Denial 和 AOT 引擎。启动桌面使用 RK3562 Orange 专用控制进程，验证
+守护进程链和实体键后，临时退出 miniapp，运行 DRM 检查并启动 Denial。
+按 Home 退出并恢复 Falcon。按电源键暂停或恢复 Denial 并切换背光。
+Denial 启动失败或退出时，独立的恢复进程负责恢复原界面。

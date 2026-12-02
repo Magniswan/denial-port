@@ -34,11 +34,14 @@ denial=$runtime/denial/usr/bin/deniald
 export LD_LIBRARY_PATH=
 unset LD_PRELOAD LD_AUDIT
 
-if [ "$mode" = probe ]; then
+probe() {
     "$loader" --inhibit-cache --library-path "$library_path" "$denial" --version
     "$loader" --inhibit-cache --library-path "$library_path" \
         "$runtime/tools/engine-check" "$bundle/lib/libflutter_engine.so"
     echo 'Denial ARM64 运行环境检查通过'
+}
+if [ "$mode" = probe ]; then
+    probe
     exit 0
 fi
 
@@ -62,12 +65,12 @@ if [ -z "$card" ]; then
     exit 1
 fi
 
-# The vendor compositor keeps DRM master while the Falcon launcher is open.
-clients=/sys/kernel/debug/dri/${card##*/card}/clients
-if [ -r "$clients" ] && awk '$4 == "y" { found = 1 } END { exit !found }' "$clients"; then
-    echo '屏幕正由系统占用（DRM master），Denial 无法启动桌面'
-    exit 1
+if [ "$mode" = desktop ]; then
+    probe
+    exec "$assets/display-session" /bin/sh "$assets/run-denial.sh" "$assets" "$state" session
 fi
+test "$mode" = session
+test -n "$DENIAL_SESSION_READY" && test -n "$DENIAL_SESSION_RELEASED"
 
 export HOME=$state
 export XDG_CONFIG_HOME=$state/config
@@ -87,13 +90,25 @@ export NO_COLOR=1
 export LIBSEAT_BACKEND=${LIBSEAT_BACKEND:-builtin}
 export SEATD_VTBOUND=0
 unset DISPLAY WAYLAND_DISPLAY
+if [ ! -c /dev/mali0 ]; then
+    export LIBGL_ALWAYS_SOFTWARE=1
+fi
+
+: >"$DENIAL_SESSION_READY"
+while [ ! -f "$DENIAL_SESSION_RELEASED" ]; do sleep 0.1; done
+
+clients=/sys/kernel/debug/dri/${card##*/card}/clients
+if [ -r "$clients" ] && awk '$4 == "y" { found = 1 } END { exit !found }' "$clients"; then
+    echo 'DRM master 未释放，正在恢复词典笔界面'
+    exit 1
+fi
 
 # Validate an atomic commit without changing scanout before opening the desktop.
 if ! timeout --foreground -k 2 8 "$loader" --inhibit-cache --library-path "$library_path" \
     "$denial" --device "$card" --commit-seconds 0 --no-xwayland --no-polkit-agent; then
-    echo 'DRM 检查失败，设备可能仍由 Falcon 占用'
+    echo 'DRM 原子提交检查失败，正在恢复词典笔界面'
     exit 1
 fi
 exec "$loader" --inhibit-cache --library-path "$library_path" \
     "$denial" --device "$card" --wayland --no-xwayland --no-polkit-agent \
-    --flutter-bundle "$bundle" --commit-seconds 25
+    --flutter-bundle "$bundle"

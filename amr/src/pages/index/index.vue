@@ -4,7 +4,7 @@
     <text class="status">{{ status }}</text>
     <div class="actions">
       <text class="button" @click="run('probe')">检查环境</text>
-      <text class="button" @click="run('desktop')">试运行桌面</text>
+      <text class="button" @click="run('desktop')">启动桌面</text>
       <text v-if="busy" class="button" @click="stop">停止</text>
     </div>
   </div>
@@ -15,7 +15,7 @@ import { start, poll, cancel, log } from 'denial_port'
 
 export default {
   data() {
-    return { status: 'RK3562 测试版 · 桌面试运行 25 秒', busy: false, timer: null }
+    return { status: 'Home 退出桌面 · 电源键熄屏和亮屏', busy: false, timer: null }
   },
   beforeDestroy() {
     this.stop()

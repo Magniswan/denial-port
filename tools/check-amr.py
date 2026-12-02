@@ -19,6 +19,7 @@ with zipfile.ZipFile(archive) as amr:
     for path in (
         "libs/libjsapi_denial_port.so",
         "assets/run-denial.sh",
+        "assets/display-session",
         "assets/fonts.conf",
         "assets/sources.html",
         "assets/denial-flutter-engine-source-lock.json",

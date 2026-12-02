@@ -80,7 +80,7 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
         return JS_ThrowInternalError(ctx, "Denial 正在运行");
 
     char workspace[PATH_MAX], data[PATH_MAX], assets[PATH_MAX], state[PATH_MAX];
-    char script[PATH_MAX], lock[PATH_MAX], output[PATH_MAX];
+    char script[PATH_MAX], supervisor[PATH_MAX], lock[PATH_MAX], output[PATH_MAX];
     if (argc != 3 || !resolve_dir(ctx, argv[0], workspace) ||
         !resolve_dir(ctx, argv[1], data) || !JS_IsString(argv[2]))
         return JS_ThrowInternalError(ctx, "Falcon 未提供应用目录");
@@ -96,12 +96,15 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
 
     if (!append_path(assets, workspace, "assets") ||
         !append_path(script, assets, "run-denial.sh") ||
+        !append_path(supervisor, assets, "display-session") ||
         !append_path(state, data, "denial") ||
         !append_path(lock, state, "launch.lock") ||
         !append_path(output, state, "latest.log"))
         return JS_ThrowInternalError(ctx, "应用目录太长");
     if (access(script, R_OK) != 0)
         return JS_ThrowInternalError(ctx, "找不到包内 Denial 启动脚本");
+    if (!strcmp(operation, "desktop") && chmod(supervisor, 0700) != 0)
+        return JS_ThrowInternalError(ctx, "无法执行 Denial 显示切换程序");
     if (mkdir(state, 0700) != 0 && errno != EEXIST)
         return JS_ThrowInternalError(ctx, "无法创建 Denial 数据目录");
     struct stat state_info;
