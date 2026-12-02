@@ -121,7 +121,7 @@ if ! probe_gpu; then
 fi
 unset LD_LIBRARY_PATH LD_PRELOAD LIBGL_DRIVERS_PATH __EGL_VENDOR_LIBRARY_FILENAMES LIBGL_ALWAYS_SOFTWARE
 library_path=$assets/mali:$MALI_LIB:$library_path
-preload=$GPU_SHIM:$DIR/flutter/lib/libmali_egl_getdisplay_compat.so
+preload=$assets/mali/libEGL.so.1:$GPU_SHIM:$DIR/flutter/lib/libmali_egl_getdisplay_compat.so
 
 : >"$DENIAL_SESSION_READY"
 while [ ! -f "$DENIAL_SESSION_RELEASED" ]; do sleep 0.1; done

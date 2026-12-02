@@ -61,7 +61,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Denial display supervisor build failed' }
 
 $maliLink = LinuxPath (Join-Path (Split-Path $ToolchainRoot) 'device-package/payload/mali')
 $eglShim = LinuxPath "$stage/assets/mali/libEGL.so.1"
-& wsl.exe -d $Distro -- $compiler -O2 -Wall -Wextra -Werror -fPIC -shared '-Wl,-soname,libEGL.so.1' '-Wl,--no-as-needed' "-L$maliLink" (LinuxPath "$project/mali-egl.c") '-l:libmali_hook.so.1' '-l:libmali.so.1' -ldl -pthread -o $eglShim
+& wsl.exe -d $Distro -- $compiler -O2 -Wall -Wextra -Werror -fPIC -shared '-Wl,-Bsymbolic-functions' '-Wl,-soname,libEGL.so.1' '-Wl,--no-as-needed' "-L$maliLink" (LinuxPath "$project/mali-egl.c") '-l:libmali_hook.so.1' '-l:libmali.so.1' -ldl -pthread -o $eglShim
 if ($LASTEXITCODE -ne 0) { throw 'Mali EGL fence adapter build failed' }
 
 Push-Location $stage

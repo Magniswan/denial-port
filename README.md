@@ -37,7 +37,7 @@ dist/delivery/ 准备运行时的 SHA256SUMS、对应源码索引和 Flutter 引
 
     powershell -ExecutionPolicy Bypass -File tools/build-amr.ps1
 
-产物为 dist/8001779591038452.0_1_3.amr，Falcon 启动页为 index。检查环境会
+产物为 dist/8001779591038452.0_1_4.amr，Falcon 启动页为 index。检查环境会
 加载 Denial 和 AOT 引擎。启动桌面使用 RK3562 Orange 专用控制进程，验证
 守护进程链和实体键后，临时退出 miniapp，运行 DRM 检查并启动 Denial。
 按 Home 退出并恢复 Falcon。按电源键暂停或恢复 Denial 并切换背光。
@@ -46,3 +46,8 @@ Denial 启动失败或退出时，独立的恢复进程负责恢复原界面。
 当前桌面路径依赖同一台笔上的 Flutter Material 3 AMR 0.2.2 的 Mali 运行时。
 Denial 带有 EGL 1.4 同步接口适配层，构建时链接本地已核对的 Mali 库。
 Denial AMR 中不打包专有 GPU 库和内核模块。
+
+0.1.4 的 Mali 适配器将 Impeller ESSL 300 着色器中的 std140 UBO 声明
+转换为普通结构体 uniform，并让 Flutter 引擎使用其 GLES2 uniform 上传路径。
+底层仍使用 GLES3 上下文。实际截图验证了原先缺失的壁纸和时钟区域。
+面板可见区域和触控映射仍在适配。

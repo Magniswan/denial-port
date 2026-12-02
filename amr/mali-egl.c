@@ -4,6 +4,9 @@
 #include <dlfcn.h>
 #include <string.h>
 #include <pthread.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <ctype.h>
 
 extern void *eglCreateSyncKHR(void *, unsigned, const int *);
 extern unsigned eglDestroySyncKHR(void *, void *);
@@ -38,11 +41,23 @@ static void load_vendor(void) {
     if (vendor) vendor_address = (egl_proc (*)(const char *))dlsym(vendor, "eglGetProcAddress");
 }
 
+// Impeller's GLES2 binding path uploads ordinary uniforms while the actual
+// GLES3 context continues to compile the engine's ESSL 300 shaders.
+#include "mali-engine-gl.h"
+#include "mali-plain-uniforms.h"
+
 egl_proc eglGetProcAddress(const char *name) {
+    if (!strcmp(name, "eglGetProcAddress")) return (egl_proc)eglGetProcAddress;
     if (!strcmp(name, "eglCreateSync")) return (egl_proc)eglCreateSync;
     if (!strcmp(name, "eglDestroySync")) return (egl_proc)eglDestroySync;
     if (!strcmp(name, "eglClientWaitSync")) return (egl_proc)eglClientWaitSync;
     if (!strcmp(name, "eglWaitSync")) return (egl_proc)eglWaitSync;
     pthread_once(&load_vendor_once, load_vendor);
+    if (vendor_address) {
+        if (!strcmp(name, "glShaderSource")) return (egl_proc)plain_shader;
+        if (!strcmp(name, "glGetString")) return (egl_proc)filtered_string;
+        if (!strcmp(name, "glGetStringi")) return (egl_proc)filtered_string_i;
+        if (!strcmp(name, "glGetIntegerv")) return (egl_proc)filtered_integer;
+    }
     return vendor_address ? vendor_address(name) : NULL;
 }
