@@ -15,6 +15,9 @@ setup_touch() {
     if [ ! -e "$touch_metadata" ]; then
         touch_tmp=$touch_metadata.denial.$$
         printf 'E:ID_INPUT=1\nE:ID_INPUT_TOUCHSCREEN=1\nE:ID_SEAT=seat0\nG:seat\nQ:seat\n' >"$touch_tmp"
+        if [ -n "${DENIAL_TOUCH_CALIBRATION:-}" ]; then
+            printf 'E:LIBINPUT_CALIBRATION_MATRIX=%s\n' "$DENIAL_TOUCH_CALIBRATION" >>"$touch_tmp"
+        fi
         chmod 644 "$touch_tmp"
         mv "$touch_tmp" "$touch_metadata"
         touch_owned=1

@@ -31,6 +31,10 @@ loader=$libs/ld-linux-aarch64.so.1
 library_path=$libs:$system/lib/aarch64-linux-gnu
 bundle=$runtime/denial/usr/lib/denial/flutter
 denial=$runtime/denial/usr/bin/deniald
+if [ -f "$assets/deniald" ]; then
+    chmod 700 "$assets/deniald"
+    denial=$assets/deniald
+fi
 export LD_LIBRARY_PATH=
 unset LD_PRELOAD LD_AUDIT
 
@@ -59,6 +63,7 @@ for connector in /sys/class/drm/card[0-9]*-*/status; do
         exit 1
     fi
     card=$node
+    selected_connector=$connector
 done
 if [ -z "$card" ]; then
     echo '未检测到已连接的 DRM 显示设备'
@@ -71,6 +76,25 @@ if [ "$mode" = desktop ]; then
 fi
 test "$mode" = session
 test -n "$DENIAL_SESSION_READY" && test -n "$DENIAL_SESSION_RELEASED"
+
+# Use the controller mode for timing and the firmware's visible rectangle for
+# layout. The compositor candidate implements DENIAL_OUTPUT_VIEWPORT.
+if [ -x "$assets/deniald" ]; then
+    connector_dir=${selected_connector%/*}
+    connector_id=${connector_dir##*/}
+    output=${connector_id#*-}
+    native_mode=$(head -n 1 "$connector_dir/modes")
+    native_width=${native_mode%x*}
+    native_height=${native_mode#*x}
+    awk -v mode_width="$native_width" -v mode_height="$native_height" \
+        -f "$assets/panel-profile.awk" /etc/miniapp/resources/cfg.json >"$state/panel-profile"
+    IFS=, read -r panel_x panel_y panel_width panel_height panel_rotation <"$state/panel-profile"
+    export DENIAL_OUTPUT_VIEWPORT=$output,$panel_x,$panel_y,$panel_width,$panel_height
+    export DENIAL_TOUCH_CALIBRATION=$(sed -n '2p' "$state/panel-profile")
+    # Firmware screen dimensions already describe logical display pixels.
+    printf 'transform=%s,%s\nscale=%s,1\n' "$output" "$panel_rotation" "$output" >"$state/panel-output.conf"
+    echo "DENIAL_PANEL viewport=$DENIAL_OUTPUT_VIEWPORT rotation=$panel_rotation"
+fi
 
 export HOME=$state
 export XDG_CONFIG_HOME=$state/config
@@ -87,6 +111,7 @@ export LIBGL_DRIVERS_PATH=$libs/dri
 export __EGL_VENDOR_LIBRARY_FILENAMES=$system/usr/share/glvnd/egl_vendor.d/50_mesa.json
 export DENIAL_NO_VULKAN=1
 export NO_COLOR=1
+export DENIAL_GL_DIAGNOSTICS_DIR=$state
 export LIBSEAT_BACKEND=${LIBSEAT_BACKEND:-builtin}
 export SEATD_VTBOUND=0
 unset DISPLAY WAYLAND_DISPLAY
@@ -145,11 +170,17 @@ while [ -r "$clients" ] && awk '$4 == "y" { found = 1 } END { exit !found }' "$c
 done
 
 # Validate an atomic commit without changing scanout before opening the desktop.
-if ! timeout --foreground -k 2 8 "$loader" --inhibit-cache --preload "$preload" --library-path "$library_path" \
-    "$denial" --device "$card" --commit-seconds 0 --no-xwayland --no-polkit-agent; then
-    echo 'DRM 原子提交检查失败，正在恢复词典笔界面'
-    exit 1
+if [ -z "${DENIAL_OUTPUT_VIEWPORT:-}" ]; then
+    if ! timeout --foreground -k 2 8 "$loader" --inhibit-cache --preload "$preload" --library-path "$library_path" \
+        "$denial" --device "$card" --commit-seconds 0 --no-xwayland --no-polkit-agent; then
+        echo 'DRM 原子提交检查失败，正在恢复词典笔界面'
+        exit 1
+    fi
+fi
+set --
+if [ -n "${DENIAL_OUTPUT_VIEWPORT:-}" ]; then
+    set -- --output-config "$state/panel-output.conf"
 fi
 "$loader" --inhibit-cache --preload "$preload" --library-path "$library_path" \
     "$denial" --device "$card" --wayland --no-xwayland --no-polkit-agent \
-    --flutter-bundle "$bundle"
+    --flutter-bundle "$bundle" "$@"

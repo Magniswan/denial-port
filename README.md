@@ -37,7 +37,7 @@ dist/delivery/ 准备运行时的 SHA256SUMS、对应源码索引和 Flutter 引
 
     powershell -ExecutionPolicy Bypass -File tools/build-amr.ps1
 
-产物为 dist/8001779591038452.0_1_5.amr，Falcon 启动页为 index。检查环境会
+产物为 dist/8001779591038452.0_1_6.amr，Falcon 启动页为 index。检查环境会
 加载 Denial 和 AOT 引擎。启动桌面使用 RK3562 Orange 专用控制进程，验证
 守护进程链和实体键后，临时退出 miniapp，运行 DRM 检查并启动 Denial。
 按 Home 退出并恢复 Falcon。按电源键暂停或恢复 Denial 并切换背光。
@@ -56,3 +56,18 @@ Denial AMR 中不打包专有 GPU 库和内核模块。
 并打开输入设备，并指定隔离运行库内的 libinput quirks 路径。退出桌面时删除
 本会话创建的标记，保留固件已有的 udev 数据。实际输入验证覆盖了点击打开
 快捷面板以及点击面板外关闭。该修复恢复了触控事件接入，显示区域的裁切问题仍需适配。
+
+0.1.6 是可见区域适配的实验候选包。打包时通过 `-CompositorCandidate`
+指定从相邻 Denial 仓库编译的 ARM64 `deniald`。候选源码提交为
+`f0cd6fa`，完整源码、提交号和二进制校验值随 AMR 一起保存。
+该版本从设备固件读取可见区域及方向，让合成器按可见区域排版，
+保持 DRM 控制器原始时序，同时校准触控范围。没有内置固定屏幕分辨率。
+Mali 适配层新增编译及链接错误日志和失败着色器源码记录。
+
+本地 WSL 的 Rust 工具链位于 `/opt/denial-rust/toolchain`，包含 ARM64 target。
+`sh tools/build-compositor.sh` 只构建合成器，使用已经解包的同一套 ARM64 运行库。
+随后运行 `tools/build-amr.ps1`，默认读取 `dist/deniald-panel-candidate`。
+
+本地 ARM64 编译检查、可见区域边界测试和触控端点计算已通过。
+目前设备 ADB 未连接，新布局尚未实机验收。手机模式拉出键盘黑屏的原因
+仍待设备日志诊断，0.1.6 不能作为该问题已修复的证明。

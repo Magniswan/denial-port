@@ -20,6 +20,7 @@ with zipfile.ZipFile(archive) as amr:
         "libs/libjsapi_denial_port.so",
         "assets/run-denial.sh",
         "assets/touch-runtime.sh",
+        "assets/panel-profile.awk",
         "assets/display-session",
         "assets/flutter-gpu.sha256",
         "assets/mali/libEGL.so.1",
@@ -27,9 +28,20 @@ with zipfile.ZipFile(archive) as amr:
         "assets/sources.html",
         "assets/denial-flutter-engine-source-lock.json",
         "assets/denial-rk3562-packaging-source.zip",
+        "assets/deniald",
+        "assets/denial-compositor-source.zip",
+        "assets/denial-compositor-candidate.json",
     ):
         if not amr.getinfo(path).file_size:
             raise ValueError(f"Empty AMR entry: {path}")
+    if "assets/deniald" in amr.namelist():
+        candidate = json.loads(amr.read("assets/denial-compositor-candidate.json"))
+        for path, field in [("assets/deniald", "binarySha256"),
+                            ("assets/denial-compositor-source.zip", "sourceSha256")]:
+            if hashlib.sha256(amr.read(path)).hexdigest() != candidate[field]:
+                raise ValueError(f"Candidate checksum differs: {path}")
+        if len(candidate["sourceCommit"]) != 40:
+            raise ValueError("Missing compositor source commit")
     with amr.open("assets/denial-runtime.tar.gz") as payload:
         digest = hashlib.sha256()
         for chunk in iter(lambda: payload.read(1024 * 1024), b""):

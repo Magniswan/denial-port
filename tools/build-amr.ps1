@@ -1,7 +1,9 @@
 param(
     [string]$ToolchainRoot = 'D:\CodexWork\flutter-rk3562\tools',
     [string]$Sdk = "$env:USERPROFILE\.agents\skills\haasui-falcon-app\templates\jsapi\iot-miniapp-sdk",
-    [string]$Distro = 'QtBuild-24.04'
+    [string]$Distro = 'QtBuild-24.04',
+    [string]$CompositorCandidate = (Join-Path $PSScriptRoot '../dist/deniald-panel-candidate'),
+    [string]$CompositorSource = (Join-Path $PSScriptRoot '../../denial')
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -21,6 +23,9 @@ function LinuxPath([string]$path) {
 $package = Get-Content -LiteralPath "$project/package.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 $cliVersion = (Get-Content -LiteralPath "$cliRoot/package.json" -Raw -Encoding UTF8 | ConvertFrom-Json).version
 if ($cliVersion -ne $package.devDependencies.'aiot-vue-cli') { throw 'Unexpected Falcon CLI version' }
+if (-not $CompositorCandidate -or -not (Test-Path -LiteralPath $CompositorCandidate -PathType Leaf)) {
+    throw 'Build the visible-panel compositor candidate before packaging this version'
+}
 $archive = "$dist/denial-rk3562-arm64-probe.tar.gz"
 $expectedHash = (Get-Content -LiteralPath "$dist/delivery/SHA256SUMS" -Raw).Trim().Split(' ')[0]
 if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expectedHash) {
@@ -30,7 +35,7 @@ if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expectedHas
 [void](New-Item -ItemType Directory -Path $stage,"$stage/assets/mali","$stage/libs" -Force)
 Copy-Item -LiteralPath "$project/src" -Destination $stage -Recurse -Force
 Copy-Item -LiteralPath "$project/package.json" -Destination $stage -Force
-Copy-Item -LiteralPath "$project/run-denial.sh","$project/fonts.conf","$project/flutter-gpu.sha256","$project/touch-runtime.sh" -Destination "$stage/assets" -Force
+Copy-Item -LiteralPath "$project/run-denial.sh","$project/fonts.conf","$project/flutter-gpu.sha256","$project/touch-runtime.sh","$project/panel-profile.awk" -Destination "$stage/assets" -Force
 Copy-Item -LiteralPath $archive -Destination "$stage/assets/denial-runtime.tar.gz" -Force
 Copy-Item -LiteralPath "$dist/delivery/denial-flutter-engine-source-lock.json" -Destination "$stage/assets" -Force
 $sourcesHtml = Get-Content -LiteralPath "$dist/delivery/index.html" -Raw -Encoding UTF8
@@ -38,6 +43,30 @@ $sourcesHtml = [regex]::Replace($sourcesHtml, '<a href="(?:denial-rk3562-arm64-p
 [IO.File]::WriteAllText("$stage/assets/sources.html", $sourcesHtml, [Text.UTF8Encoding]::new($false))
 & git -C $root archive --format=zip "--output=$stage/assets/denial-rk3562-packaging-source.zip" HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Could not package launcher source' }
+
+$candidateEntries = @('deniald', 'denial-compositor-source.zip', 'denial-compositor-candidate.json')
+foreach ($entry in $candidateEntries) {
+    $old = Join-Path "$stage/assets" $entry
+    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+}
+if ($CompositorCandidate) {
+    $sourceStatus = & git -C $CompositorSource status --porcelain
+    if ($LASTEXITCODE -ne 0 -or $sourceStatus) { throw 'Compositor source must be clean and committed' }
+    $sourceSha = & git -C $CompositorSource rev-parse HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot identify compositor source' }
+    Copy-Item -LiteralPath $CompositorCandidate -Destination "$stage/assets/deniald" -Force
+    & git -C $CompositorSource archive --format=zip "--output=$stage/assets/denial-compositor-source.zip" HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'Could not package compositor source' }
+    $candidate = [ordered]@{
+        kind = 'RK3562 experimental compositor candidate'
+        sourceCommit = $sourceSha.Trim()
+        binarySha256 = (Get-FileHash -LiteralPath "$stage/assets/deniald" -Algorithm SHA256).Hash.ToLowerInvariant()
+        sourceSha256 = (Get-FileHash -LiteralPath "$stage/assets/denial-compositor-source.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+        keyboardBlackScreen = 'Pending diagnosis on the affected device'
+    }
+    [IO.File]::WriteAllText("$stage/assets/denial-compositor-candidate.json", ($candidate | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+    [IO.File]::AppendAllText("$stage/assets/sources.html", '<p>RK3562 experimental compositor candidate <a href="denial-compositor-source.zip">Complete modified source</a> <a href="denial-compositor-candidate.json">Commit and checksums</a></p>', [Text.UTF8Encoding]::new($false))
+}
 
 Add-Type -AssemblyName System.Drawing
 $icon = [Drawing.Image]::FromFile((Join-Path $root '../denial/assets/branding/denial-discord-icon.png'))

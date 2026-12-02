@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <ctype.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 extern void *eglCreateSyncKHR(void *, unsigned, const int *);
 extern unsigned eglDestroySyncKHR(void *, void *);
@@ -45,6 +47,7 @@ static void load_vendor(void) {
 // GLES3 context continues to compile the engine's ESSL 300 shaders.
 #include "mali-engine-gl.h"
 #include "mali-plain-uniforms.h"
+#include "mali-shader-errors.h"
 
 egl_proc eglGetProcAddress(const char *name) {
     if (!strcmp(name, "eglGetProcAddress")) return (egl_proc)eglGetProcAddress;
@@ -54,6 +57,8 @@ egl_proc eglGetProcAddress(const char *name) {
     if (!strcmp(name, "eglWaitSync")) return (egl_proc)eglWaitSync;
     pthread_once(&load_vendor_once, load_vendor);
     if (vendor_address) {
+        if (!strcmp(name, "glCompileShader")) return (egl_proc)compile_shader;
+        if (!strcmp(name, "glLinkProgram")) return (egl_proc)link_program;
         if (!strcmp(name, "glShaderSource")) return (egl_proc)plain_shader;
         if (!strcmp(name, "glGetString")) return (egl_proc)filtered_string;
         if (!strcmp(name, "glGetStringi")) return (egl_proc)filtered_string_i;
