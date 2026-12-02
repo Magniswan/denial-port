@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+set -o pipefail
 umask 077
 
 assets=$1
@@ -16,7 +17,7 @@ if [ ! -x "$runtime/tools/engine-check" ]; then
     trap cleanup EXIT
     trap 'exit 143' TERM
     trap 'exit 130' INT
-    tar -xzf "$assets/denial-runtime.tar.gz" -C "$stage"
+    gzip -dc "$assets/denial-runtime.tar.gz" | tar -xf - -C "$stage"
     test -x "$stage/runtime/tools/engine-check"
     test -x "$stage/runtime/denial/usr/bin/deniald"
     mv "$stage/runtime" "$runtime"
@@ -61,6 +62,13 @@ if [ -z "$card" ]; then
     exit 1
 fi
 
+# The vendor compositor keeps DRM master while the Falcon launcher is open.
+clients=/sys/kernel/debug/dri/${card##*/card}/clients
+if [ -r "$clients" ] && awk '$4 == "y" { found = 1 } END { exit !found }' "$clients"; then
+    echo '屏幕正由系统占用（DRM master），Denial 无法启动桌面'
+    exit 1
+fi
+
 export HOME=$state
 export XDG_CONFIG_HOME=$state/config
 export XDG_CACHE_HOME=$state/cache
@@ -81,7 +89,7 @@ export SEATD_VTBOUND=0
 unset DISPLAY WAYLAND_DISPLAY
 
 # Validate an atomic commit without changing scanout before opening the desktop.
-if ! "$loader" --inhibit-cache --library-path "$library_path" \
+if ! timeout --foreground -k 2 8 "$loader" --inhibit-cache --library-path "$library_path" \
     "$denial" --device "$card" --commit-seconds 0 --no-xwayland --no-polkit-agent; then
     echo 'DRM 检查失败，设备可能仍由 Falcon 占用'
     exit 1
