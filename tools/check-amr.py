@@ -19,6 +19,7 @@ with zipfile.ZipFile(archive) as amr:
     for path in (
         "libs/libjsapi_denial_port.so",
         "assets/run-denial.sh",
+        "assets/touch-runtime.sh",
         "assets/display-session",
         "assets/flutter-gpu.sha256",
         "assets/mali/libEGL.so.1",

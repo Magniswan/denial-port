@@ -1,0 +1,31 @@
+#!/bin/sh
+
+setup_touch() {
+    touch_owned=0
+    touch_metadata=
+    touch_device=$(readlink -f /dev/input/by-path/hyn_ts)
+    touch_event=${touch_device##*/}
+    touch_sysfs=/sys/class/input/$touch_event/uevent
+    test -c "$touch_device" && test -r "$touch_sysfs"
+    touch_major=$(sed -n 's/^MAJOR=//p' "$touch_sysfs")
+    touch_minor=$(sed -n 's/^MINOR=//p' "$touch_sysfs")
+    test -n "$touch_major" && test -n "$touch_minor"
+    touch_metadata=/run/udev/data/c$touch_major:$touch_minor
+    mkdir -p /run/udev/data
+    if [ ! -e "$touch_metadata" ]; then
+        touch_tmp=$touch_metadata.denial.$$
+        printf 'E:ID_INPUT=1\nE:ID_INPUT_TOUCHSCREEN=1\nE:ID_SEAT=seat0\nG:seat\nQ:seat\n' >"$touch_tmp"
+        chmod 644 "$touch_tmp"
+        mv "$touch_tmp" "$touch_metadata"
+        touch_owned=1
+    fi
+    export LIBINPUT_QUIRKS_DIR=$system/usr/share/libinput
+    echo "DENIAL_TOUCH_READY device=$touch_device owned=$touch_owned"
+}
+
+cleanup_touch() {
+    if [ "$touch_owned" = 1 ]; then
+        rm -f -- "$touch_metadata"
+        touch_owned=0
+    fi
+}

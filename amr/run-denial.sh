@@ -112,13 +112,20 @@ WPE_GPU_MODE_FILE=/dev/null
 WPE_FORCE_FULL_REPAINT_OVERRIDE_SET=0
 . "$DIR/runtime/gpu-runtime.sh"
 gpu_runtime_init
-trap cleanup_gpu_modules EXIT
+. "$assets/touch-runtime.sh"
+cleanup_session() {
+    cleanup_gpu_modules
+    cleanup_touch
+}
+touch_owned=0
+trap cleanup_session EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 if ! probe_gpu; then
     echo 'Mali GPU 检查未通过，无法启动 Denial'
     exit 1
 fi
+setup_touch
 unset LD_LIBRARY_PATH LD_PRELOAD LIBGL_DRIVERS_PATH __EGL_VENDOR_LIBRARY_FILENAMES LIBGL_ALWAYS_SOFTWARE
 library_path=$assets/mali:$MALI_LIB:$library_path
 preload=$assets/mali/libEGL.so.1:$GPU_SHIM:$DIR/flutter/lib/libmali_egl_getdisplay_compat.so
