@@ -90,25 +90,59 @@ export NO_COLOR=1
 export LIBSEAT_BACKEND=${LIBSEAT_BACKEND:-builtin}
 export SEATD_VTBOUND=0
 unset DISPLAY WAYLAND_DISPLAY
-if [ ! -c /dev/mali0 ]; then
-    export LIBGL_ALWAYS_SOFTWARE=1
+
+# Use the verified GPU runtime from the installed Flutter demo. The Mali
+# libraries and kernel modules are not part of the Denial package.
+DIR=
+for installed in /userdisk/secondary/miniapp/data/mini_app/pkg/8001779591038450/[ab]/assets/wpe-runtime; do
+    [ -r "$installed/runtime/gpu-runtime.sh" ] || continue
+    if (cd "$installed" && sha256sum -c "$assets/flutter-gpu.sha256" >/dev/null 2>&1); then
+        DIR=$installed
+        break
+    fi
+done
+if [ -z "$DIR" ]; then
+    echo '缺少已验证的 Flutter Mali 运行时，请先安装对应的 Flutter AMR'
+    exit 1
 fi
+VAR_DIR=$state
+DRM=$card
+WPE_GPU_MODE=required
+WPE_GPU_MODE_FILE=/dev/null
+WPE_FORCE_FULL_REPAINT_OVERRIDE_SET=0
+. "$DIR/runtime/gpu-runtime.sh"
+gpu_runtime_init
+trap cleanup_gpu_modules EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+if ! probe_gpu; then
+    echo 'Mali GPU 检查未通过，无法启动 Denial'
+    exit 1
+fi
+unset LD_LIBRARY_PATH LD_PRELOAD LIBGL_DRIVERS_PATH __EGL_VENDOR_LIBRARY_FILENAMES LIBGL_ALWAYS_SOFTWARE
+library_path=$assets/mali:$MALI_LIB:$library_path
+preload=$GPU_SHIM:$DIR/flutter/lib/libmali_egl_getdisplay_compat.so
 
 : >"$DENIAL_SESSION_READY"
 while [ ! -f "$DENIAL_SESSION_RELEASED" ]; do sleep 0.1; done
 
 clients=/sys/kernel/debug/dri/${card##*/card}/clients
-if [ -r "$clients" ] && awk '$4 == "y" { found = 1 } END { exit !found }' "$clients"; then
-    echo 'DRM master 未释放，正在恢复词典笔界面'
-    exit 1
-fi
+waited=0
+while [ -r "$clients" ] && awk '$4 == "y" { found = 1 } END { exit !found }' "$clients"; do
+    if [ "$waited" -ge 30 ]; then
+        echo 'DRM master 未释放，正在恢复词典笔界面'
+        exit 1
+    fi
+    sleep 0.1
+    waited=$((waited + 1))
+done
 
 # Validate an atomic commit without changing scanout before opening the desktop.
-if ! timeout --foreground -k 2 8 "$loader" --inhibit-cache --library-path "$library_path" \
+if ! timeout --foreground -k 2 8 "$loader" --inhibit-cache --preload "$preload" --library-path "$library_path" \
     "$denial" --device "$card" --commit-seconds 0 --no-xwayland --no-polkit-agent; then
     echo 'DRM 原子提交检查失败，正在恢复词典笔界面'
     exit 1
 fi
-exec "$loader" --inhibit-cache --library-path "$library_path" \
+"$loader" --inhibit-cache --preload "$preload" --library-path "$library_path" \
     "$denial" --device "$card" --wayland --no-xwayland --no-polkit-agent \
     --flutter-bundle "$bundle"

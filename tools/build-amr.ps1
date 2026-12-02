@@ -27,10 +27,10 @@ if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expectedHas
     throw 'Denial runtime archive checksum mismatch'
 }
 
-[void](New-Item -ItemType Directory -Path $stage,"$stage/assets","$stage/libs" -Force)
+[void](New-Item -ItemType Directory -Path $stage,"$stage/assets/mali","$stage/libs" -Force)
 Copy-Item -LiteralPath "$project/src" -Destination $stage -Recurse -Force
 Copy-Item -LiteralPath "$project/package.json" -Destination $stage -Force
-Copy-Item -LiteralPath "$project/run-denial.sh","$project/fonts.conf" -Destination "$stage/assets" -Force
+Copy-Item -LiteralPath "$project/run-denial.sh","$project/fonts.conf","$project/flutter-gpu.sha256" -Destination "$stage/assets" -Force
 Copy-Item -LiteralPath $archive -Destination "$stage/assets/denial-runtime.tar.gz" -Force
 Copy-Item -LiteralPath "$dist/delivery/denial-flutter-engine-source-lock.json" -Destination "$stage/assets" -Force
 $sourcesHtml = Get-Content -LiteralPath "$dist/delivery/index.html" -Raw -Encoding UTF8
@@ -58,6 +58,11 @@ $cxx = (LinuxPath $toolchain) + '/aarch64-buildroot-linux-gnu-g++'
 $supervisor = LinuxPath "$stage/assets/display-session"
 & wsl.exe -d $Distro -- $cxx -std=c++11 -O2 -Wall -Wextra -Werror -static-libstdc++ -static-libgcc (LinuxPath "$project/display-session.cpp") -o $supervisor
 if ($LASTEXITCODE -ne 0) { throw 'Denial display supervisor build failed' }
+
+$maliLink = LinuxPath (Join-Path (Split-Path $ToolchainRoot) 'device-package/payload/mali')
+$eglShim = LinuxPath "$stage/assets/mali/libEGL.so.1"
+& wsl.exe -d $Distro -- $compiler -O2 -Wall -Wextra -Werror -fPIC -shared '-Wl,-soname,libEGL.so.1' '-Wl,--no-as-needed' "-L$maliLink" (LinuxPath "$project/mali-egl.c") '-l:libmali_hook.so.1' '-l:libmali.so.1' -ldl -pthread -o $eglShim
+if ($LASTEXITCODE -ne 0) { throw 'Mali EGL fence adapter build failed' }
 
 Push-Location $stage
 try {

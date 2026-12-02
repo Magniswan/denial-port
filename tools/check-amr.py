@@ -20,6 +20,8 @@ with zipfile.ZipFile(archive) as amr:
         "libs/libjsapi_denial_port.so",
         "assets/run-denial.sh",
         "assets/display-session",
+        "assets/flutter-gpu.sha256",
+        "assets/mali/libEGL.so.1",
         "assets/fonts.conf",
         "assets/sources.html",
         "assets/denial-flutter-engine-source-lock.json",
