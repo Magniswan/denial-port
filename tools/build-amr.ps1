@@ -1,0 +1,67 @@
+param(
+    [string]$ToolchainRoot = 'D:\CodexWork\flutter-rk3562\tools',
+    [string]$Sdk = "$env:USERPROFILE\.agents\skills\haasui-falcon-app\templates\jsapi\iot-miniapp-sdk",
+    [string]$Distro = 'QtBuild-24.04'
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$project = Join-Path $root 'amr'
+$stage = Join-Path $root 'build/amr'
+$dist = Join-Path $root 'dist'
+$node = Join-Path $ToolchainRoot 'node-v18.20.8-win-x64/node.exe'
+$cliRoot = Join-Path $env:APPDATA 'npm/node_modules/aiot-vue-cli'
+$toolchain = Join-Path $ToolchainRoot 'aarch64--glibc--stable-2018.11-1/bin'
+
+function LinuxPath([string]$path) {
+    $path = [IO.Path]::GetFullPath($path)
+    if ($path -notmatch '^([A-Za-z]):\\(.*)$') { throw "Cannot map path $path" }
+    return ('/mnt/' + $Matches[1].ToLowerInvariant() + '/' + $Matches[2].Replace('\','/'))
+}
+
+$package = Get-Content -LiteralPath "$project/package.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$cliVersion = (Get-Content -LiteralPath "$cliRoot/package.json" -Raw -Encoding UTF8 | ConvertFrom-Json).version
+if ($cliVersion -ne $package.devDependencies.'aiot-vue-cli') { throw 'Unexpected Falcon CLI version' }
+$archive = "$dist/denial-rk3562-arm64-probe.tar.gz"
+$expectedHash = (Get-Content -LiteralPath "$dist/delivery/SHA256SUMS" -Raw).Trim().Split(' ')[0]
+if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expectedHash) {
+    throw 'Denial runtime archive checksum mismatch'
+}
+
+[void](New-Item -ItemType Directory -Path $stage,"$stage/assets","$stage/libs" -Force)
+Copy-Item -LiteralPath "$project/src" -Destination $stage -Recurse -Force
+Copy-Item -LiteralPath "$project/package.json" -Destination $stage -Force
+Copy-Item -LiteralPath "$project/run-denial.sh","$project/fonts.conf" -Destination "$stage/assets" -Force
+Copy-Item -LiteralPath $archive -Destination "$stage/assets/denial-runtime.tar.gz" -Force
+Copy-Item -LiteralPath "$dist/delivery/denial-flutter-engine-source-lock.json" -Destination "$stage/assets" -Force
+$sourcesHtml = Get-Content -LiteralPath "$dist/delivery/index.html" -Raw -Encoding UTF8
+$sourcesHtml = [regex]::Replace($sourcesHtml, '<a href="(?:denial-rk3562-arm64-probe\.tar\.gz|SHA256SUMS)">[^<]*</a>', '')
+[IO.File]::WriteAllText("$stage/assets/sources.html", $sourcesHtml, [Text.UTF8Encoding]::new($false))
+& git -C $root archive --format=zip "--output=$stage/assets/denial-rk3562-packaging-source.zip" HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Could not package launcher source' }
+
+Add-Type -AssemblyName System.Drawing
+$icon = [Drawing.Image]::FromFile((Join-Path $root '../denial/assets/branding/denial-discord-icon.png'))
+try {
+    $thumbnail = [Drawing.Bitmap]::new($icon, 96, 96)
+    try { $thumbnail.Save("$stage/icon.png", [Drawing.Imaging.ImageFormat]::Png) } finally { $thumbnail.Dispose() }
+} finally { $icon.Dispose() }
+
+$compiler = (LinuxPath $toolchain) + '/aarch64-buildroot-linux-gnu-gcc'
+$library = "$stage/libs/libjsapi_denial_port.so"
+$compileOptions = @('-std=gnu11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-parameter',
+    '-Wno-cast-function-type','-fPIC','-fvisibility=hidden','-shared','-s','-I',
+    (LinuxPath "$Sdk/include"),(LinuxPath "$project/jsapi.c"),'-o',(LinuxPath $library))
+& wsl.exe -d $Distro -- $compiler @compileOptions
+if ($LASTEXITCODE -ne 0) { throw 'Denial native launcher build failed' }
+
+Push-Location $stage
+try {
+    & $node "$cliRoot/src/cli.js" -c -q -p
+    if ($LASTEXITCODE -ne 0) { throw 'Falcon AMR build failed' }
+    $version = $package.version.Replace('.', '_')
+    $artifact = "$($package.appid).$version.amr"
+    & python "$PSScriptRoot/check-amr.py" $artifact "$project/package.json" $expectedHash
+    if ($LASTEXITCODE -ne 0) { throw 'AMR content check failed' }
+    Copy-Item -LiteralPath $artifact -Destination $dist -Force
+    Get-FileHash -LiteralPath "$dist/$artifact" -Algorithm SHA256
+} finally { Pop-Location }
