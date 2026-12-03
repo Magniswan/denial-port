@@ -83,6 +83,16 @@ $compileOptions = @('-std=gnu11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-
 & wsl.exe -d $Distro -- $compiler @compileOptions
 if ($LASTEXITCODE -ne 0) { throw 'Denial native launcher build failed' }
 
+$waylandLibrary = LinuxPath "$dist/runtime/system/usr/lib/aarch64-linux-gnu/libwayland-client.so.0"
+$eglCheck = LinuxPath "$stage/assets/settings-egl-check"
+$waylandHeaders = LinuxPath "$root/build/wayland-headers"
+& wsl.exe -d $Distro -- mkdir -p $waylandHeaders
+if ($LASTEXITCODE -ne 0) { throw 'Could not prepare Wayland headers' }
+& wsl.exe -d $Distro -- cp /usr/include/wayland-client.h /usr/include/wayland-client-core.h /usr/include/wayland-client-protocol.h /usr/include/wayland-util.h /usr/include/wayland-version.h $waylandHeaders
+if ($LASTEXITCODE -ne 0) { throw 'Wayland development headers are required in the build distro' }
+& wsl.exe -d $Distro -- $compiler -std=gnu11 -O2 -Wall -Wextra -Werror "-I$waylandHeaders" (LinuxPath "$project/settings-egl-check.c") $waylandLibrary '-Wl,--allow-shlib-undefined' -ldl -o $eglCheck
+if ($LASTEXITCODE -ne 0) { throw 'Settings Wayland EGL probe build failed' }
+
 $cxx = (LinuxPath $toolchain) + '/aarch64-buildroot-linux-gnu-g++'
 $supervisor = LinuxPath "$stage/assets/display-session"
 & wsl.exe -d $Distro -- $cxx -std=c++11 -O2 -Wall -Wextra -Werror -static-libstdc++ -static-libgcc (LinuxPath "$project/display-session.cpp") -o $supervisor

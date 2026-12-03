@@ -24,6 +24,7 @@ with zipfile.ZipFile(archive) as amr:
         "assets/bluetooth-runtime.sh",
         "assets/desktop-runtime.sh",
         "assets/desktop-app.sh",
+        "assets/settings-egl-check",
         "assets/panel-profile.awk",
         "assets/display-session",
         "assets/flutter-gpu.sha256",

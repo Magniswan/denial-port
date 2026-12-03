@@ -100,3 +100,12 @@ Mali 运行时，可在同一状态目录提供 `gpu-runtime`，或设置
 `DENIAL_GPU_RUNTIME_DIR`。启动器执行同一套校验。
 
 手机模式键盘黑屏尚待实机复现和诊断。
+
+### 设置的 Mali Wayland 试验
+
+0.1.11 可以在 `hardware.conf` 里通过 `DENIAL_SETTINGS_MALI_DIR` 指定私有
+Mali 驱动目录，使用 `mali/libEGL.so.1` 和 `mali/libwayland-egl.so.1` 的布局。
+设置启动器先创建一个不可见的 Wayland EGL 面，验证 Mali GLES 绘制、读回与
+缓冲提交。探测失败或设置以非零状态退出时使用 Lavapipe。探测结果写到
+会话运行目录的 `settings-egl-check.log`。本机现有 Vulkan 驱动没有 Wayland
+表面扩展，已试的两个备用 Mali EGL 驱动也未通过在线初始化。

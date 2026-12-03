@@ -31,9 +31,35 @@ case "$app" in
         export VK_ICD_FILENAMES=$VK_DRIVER_FILES
         export LP_NUM_THREADS=${DENIAL_SOFTWARE_RENDER_THREADS:-2}
         system_libs=$runtime/system/usr/lib/aarch64-linux-gnu
-        exec "$system_libs/ld-linux-aarch64.so.1" --inhibit-cache \
-            --library-path "$libs:$system_libs:$runtime/system/lib/aarch64-linux-gnu" \
-            "$runtime/denial/usr/lib/denial-apps/settings" "$@"
+        loader=$system_libs/ld-linux-aarch64.so.1
+        settings=$runtime/denial/usr/lib/denial-apps/settings
+        settings_libs=$libs:$system_libs:$runtime/system/lib/aarch64-linux-gnu
+        mali=${DENIAL_SETTINGS_MALI_DIR:-}
+        if [ -n "$mali" ] && [ -r "$mali/mali/libEGL.so.1" ] &&
+            [ -x "${DENIAL_SETTINGS_EGL_CHECK:-}" ]; then
+            gpu_libs=$mali/mali:$mali:$settings_libs
+            if (
+                unset LIBGL_ALWAYS_SOFTWARE __EGL_VENDOR_LIBRARY_FILENAMES
+                timeout -k 1 3 "$loader" --inhibit-cache --library-path "$gpu_libs" \
+                    "$DENIAL_SETTINGS_EGL_CHECK"
+            ) >"$XDG_RUNTIME_DIR/settings-egl-check.log" 2>&1; then
+                if (
+                    unset LIBGL_ALWAYS_SOFTWARE __EGL_VENDOR_LIBRARY_FILENAMES
+                    exec "$loader" --inhibit-cache --library-path "$gpu_libs" "$settings" "$@"
+                ); then
+                    exit 0
+                else
+                    status=$?
+                    case "$status" in 129|130|137|143) exit "$status" ;; esac
+                    printf 'Settings exited with Mali EGL (%s), retrying with software\n' "$status" \
+                        >>"$XDG_RUNTIME_DIR/settings-egl-check.log"
+                fi
+            else
+                printf 'Mali Wayland EGL probe failed (%s)\n' "$?" \
+                    >>"$XDG_RUNTIME_DIR/settings-egl-check.log"
+            fi
+        fi
+        exec "$loader" --inhibit-cache --library-path "$settings_libs" "$settings" "$@"
         ;;
     localsend_app)
         bundle=$desktop/opt/localsend_app

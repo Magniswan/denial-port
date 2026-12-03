@@ -22,6 +22,8 @@ setup_desktop_apps() {
         return 0
     fi
     export DENIAL_PORT_DESKTOP=$desktop DENIAL_PORT_RUNTIME=$runtime
+    export DENIAL_SETTINGS_EGL_CHECK=$assets/settings-egl-check
+    chmod 700 "$DENIAL_SETTINGS_EGL_CHECK"
     bin=$XDG_RUNTIME_DIR/denial-bin
     mkdir -p "$bin"
     for name in denial-settings localsend_app kruftle; do
