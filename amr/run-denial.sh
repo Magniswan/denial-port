@@ -53,7 +53,7 @@ fi
 if [ -r "$state/hardware.conf" ]; then
     while IFS='=' read -r key value || [ -n "$key" ]; do
         case "$key" in
-            DENIAL_FIRMWARE_PROFILE|DENIAL_DRM_CONNECTOR|DENIAL_TOUCH_DEVICE|DENIAL_TOUCH_CALIBRATION|DENIAL_PANEL_SCALE|DENIAL_ALSA_PLAYBACK_PCM|DENIAL_GPU_RUNTIME_DIR|DENIAL_HOME_DEVICE|DENIAL_POWER_DEVICE|DENIAL_BACKLIGHT|DENIAL_SETTINGS_MALI_DIR)
+            DENIAL_FIRMWARE_PROFILE|DENIAL_DRM_CONNECTOR|DENIAL_TOUCH_DEVICE|DENIAL_TOUCH_CALIBRATION|DENIAL_PANEL_SCALE|DENIAL_ALSA_PLAYBACK_PCM|DENIAL_GPU_RUNTIME_DIR|DENIAL_HOME_DEVICE|DENIAL_POWER_DEVICE|DENIAL_BACKLIGHT|DENIAL_SETTINGS_MALI_DIR|DENIAL_PERSIST_DIR|DENIAL_WIFI_INTERFACE|DENIAL_WPA_CONTROL_DIR|DENIAL_TOP_DASHBOARD|DENIAL_USE_STOCK_SHELL)
                 export "$key=$value"
                 ;;
         esac
@@ -114,13 +114,45 @@ if [ -x "$assets/deniald" ] && [ -r "$firmware_profile" ]; then
     fi
 fi
 
-export HOME=$state
-export XDG_CONFIG_HOME=$state/config
+persist=${DENIAL_PERSIST_DIR:-$state}
+case "$persist" in
+    /*) ;;
+    *) echo 'DENIAL_PERSIST_DIR requires an absolute device path'; exit 1 ;;
+esac
+mkdir -p "$persist"
+persist=$(cd "$persist" && pwd -P)
+for directory in config data .local/state; do
+    if [ "$persist" != "$state" ] && [ -d "$state/$directory" ] && [ ! -e "$persist/$directory" ]; then
+        mkdir -p "$(dirname "$persist/$directory")"
+        stage=$(mktemp -d "$persist/.migration.XXXXXX")
+        if cp -a "$state/$directory/." "$stage/" && mv -T -n "$stage" "$persist/$directory"; then
+            if [ -d "$stage" ]; then rm -rf -- "$stage"; fi
+        else
+            rm -rf -- "$stage"
+            exit 1
+        fi
+    fi
+done
+export HOME=$persist
+export XDG_CONFIG_HOME=$persist/config
 export XDG_CACHE_HOME=$state/cache
-export XDG_DATA_HOME=$state/data
+export XDG_DATA_HOME=$persist/data
+export XDG_STATE_HOME=$persist/.local/state
 export XDG_RUNTIME_DIR=$state/run
-mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
+echo "DENIAL_STORAGE config=$XDG_CONFIG_HOME data=$XDG_DATA_HOME"
+if [ "${DENIAL_USE_STOCK_SHELL:-0}" != 1 ] && [ -s "$assets/denial-shell-aot.so" ]; then
+    patched=$XDG_RUNTIME_DIR/denial-pen-shell
+    mkdir -p "$patched/lib"
+    ln -sfn "$bundle/data" "$patched/data"
+    ln -sf "$bundle/lib/libflutter_engine.so" "$patched/lib/libflutter_engine.so"
+    ln -sf "$assets/denial-shell-aot.so" "$patched/lib/libapp.so"
+    bundle=$patched
+fi
+export DENIAL_COMPOSITOR_BINARY=$assets/denial-command.sh
+export DENIAL_PORT_COMPOSITOR=$denial DENIAL_PORT_LOADER=$loader DENIAL_PORT_LIBRARY_PATH=$library_path
+chmod 700 "$DENIAL_COMPOSITOR_BINARY"
 if [ ! -e "$XDG_DATA_HOME/fonts" ]; then
     ln -s "$runtime/share/fonts" "$XDG_DATA_HOME/fonts"
 fi
@@ -180,6 +212,13 @@ setup_touch
 if welcome_window_exceeds_output "${panel_width:-$native_width}" "${panel_height:-$native_height}" \
     "${panel_rotation:-0}" "${DENIAL_PANEL_SCALE:-1}"; then
     export DENIAL_DEFER_WELCOME=1
+    export DENIAL_FIT_INITIAL_WINDOWS=1
+    DENIAL_TOP_DASHBOARD=${DENIAL_TOP_DASHBOARD:-1}
+fi
+if [ "${DENIAL_TOP_DASHBOARD:-0}" = 1 ]; then
+    export DENIAL_TOP_DASHBOARD
+else
+    unset DENIAL_TOP_DASHBOARD
 fi
 setup_desktop_apps
 unset LD_LIBRARY_PATH LD_PRELOAD LIBGL_DRIVERS_PATH __EGL_VENDOR_LIBRARY_FILENAMES LIBGL_ALWAYS_SOFTWARE

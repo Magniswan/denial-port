@@ -109,3 +109,22 @@ Mali 驱动目录，使用 `mali/libEGL.so.1` 和 `mali/libwayland-egl.so.1` 的
 缓冲提交。探测失败或设置以非零状态退出时使用 Lavapipe。探测结果写到
 会话运行目录的 `settings-egl-check.log`。本机现有 Vulkan 驱动没有 Wayland
 表面扩展，已试的两个备用 Mali EGL 驱动也未通过在线初始化。
+
+### 0.1.12 词典笔适配
+
+小屏应用初次收到窗口配置时，合成器会发送按当前工作区换算的尺寸。
+明确请求固定尺寸的应用仍由应用决定是否响应。支持 XDG 全屏的应用可用
+`Super+F` 进入或退出全屏。电源键由 Denial 处理短按亮灭屏，Home 键仍能退出桌面。
+唤醒锁屏后使用 Denial 原有的认证。
+
+默认设置目录为 `<Falcon dataDir>/denial/config`，应用数据在同目录的
+`data`。可在 `hardware.conf` 中用绝对路径设置 `DENIAL_PERSIST_DIR`。
+首次指向新目录时会迁移其中尚未存在的配置、应用数据和状态子目录。
+随手记保存到 `data/pen-notes/note.txt`，设备工具拍摄的 JPG 放在
+`data/Pictures`。
+
+桌面运行时增加随手记的 Flutter ARM64 Release 和设备工具。随手记带
+拼音键盘。设备工具可通过固件的 wpa_supplicant 扫描和选择网络，并在
+会话中添加 WPA/WPA2 网络。可用 `DENIAL_WIFI_INTERFACE` 或
+`DENIAL_WPA_CONTROL_DIR` 指定接口。相机入口支持提供 MJPEG 格式的
+V4L2 采集节点。其余固件相机接口需要在对应设备上确认。

@@ -24,6 +24,9 @@ with zipfile.ZipFile(archive) as amr:
         "assets/bluetooth-runtime.sh",
         "assets/desktop-runtime.sh",
         "assets/desktop-app.sh",
+        "assets/denial-command.sh",
+        "assets/pen-hardware.sh",
+        "assets/wpa-set-psk",
         "assets/settings-egl-check",
         "assets/panel-profile.awk",
         "assets/display-session",
@@ -34,6 +37,7 @@ with zipfile.ZipFile(archive) as amr:
         "assets/denial-flutter-engine-source-lock.json",
         "assets/denial-rk3562-packaging-source.zip",
         "assets/deniald",
+        "assets/denial-shell-aot.so",
         "assets/denial-compositor-source.zip",
         "assets/denial-compositor-candidate.json",
     ):
@@ -42,6 +46,7 @@ with zipfile.ZipFile(archive) as amr:
     if "assets/deniald" in amr.namelist():
         candidate = json.loads(amr.read("assets/denial-compositor-candidate.json"))
         for path, field in [("assets/deniald", "binarySha256"),
+                            ("assets/denial-shell-aot.so", "shellSha256"),
                             ("assets/denial-compositor-source.zip", "sourceSha256")]:
             if hashlib.sha256(amr.read(path)).hexdigest() != candidate[field]:
                 raise ValueError(f"Candidate checksum differs: {path}")

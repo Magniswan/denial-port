@@ -66,6 +66,17 @@ case "$app" in
         export GDK_GL=${GDK_GL:-gles}
         ;;
     kruftle) bundle=$desktop/usr/lib/kruftle ;;
+    pen-notes)
+        bundle=$desktop/opt/pen-notes
+        export LD_LIBRARY_PATH=$bundle/lib:$libs
+        export LP_NUM_THREADS=${DENIAL_SOFTWARE_RENDER_THREADS:-2}
+        mkdir -p "$XDG_DATA_HOME/pen-notes"
+        export PEN_NOTES_FILE=$XDG_DATA_HOME/pen-notes/note.txt
+        exec "$bundle/bin/pen-wayland" "--bundle=$bundle" --app-id=pen.notes --fullscreen "$@"
+        ;;
+    pen-hardware)
+        exec /bin/sh "$DENIAL_PORT_HARDWARE" "$@"
+        ;;
     *) exit 2 ;;
 esac
 export LD_LIBRARY_PATH=$bundle/lib:$libs

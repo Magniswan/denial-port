@@ -3,6 +3,7 @@ param(
     [string]$Sdk = "$env:USERPROFILE\.agents\skills\haasui-falcon-app\templates\jsapi\iot-miniapp-sdk",
     [string]$Distro = 'QtBuild-24.04',
     [string]$CompositorCandidate = (Join-Path $PSScriptRoot '../dist/deniald-panel-candidate'),
+    [string]$ShellCandidate = (Join-Path $PSScriptRoot '../dist/denial-shell-aot.so'),
     [string]$CompositorSource = (Join-Path $PSScriptRoot '../../denial')
 )
 $ErrorActionPreference = 'Stop'
@@ -26,6 +27,9 @@ if ($cliVersion -ne $package.devDependencies.'aiot-vue-cli') { throw 'Unexpected
 if (-not $CompositorCandidate -or -not (Test-Path -LiteralPath $CompositorCandidate -PathType Leaf)) {
     throw 'Build the visible-panel compositor candidate before packaging this version'
 }
+if (-not (Test-Path -LiteralPath $ShellCandidate -PathType Leaf)) {
+    throw 'Build the Denial ARM64 shell AOT candidate before packaging this version'
+}
 $archive = "$dist/denial-rk3562-arm64-probe.tar.gz"
 $expectedHash = (Get-Content -LiteralPath "$dist/delivery/SHA256SUMS" -Raw).Trim().Split(' ')[0]
 if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expectedHash) {
@@ -36,6 +40,8 @@ if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expectedHas
 Copy-Item -LiteralPath "$project/src" -Destination $stage -Recurse -Force
 Copy-Item -LiteralPath "$project/package.json" -Destination $stage -Force
 Copy-Item -LiteralPath "$project/run-denial.sh","$project/fonts.conf","$project/flutter-gpu.sha256","$project/touch-runtime.sh","$project/panel-profile.awk","$project/audio-runtime.sh","$project/bluetooth-runtime.sh","$project/desktop-runtime.sh","$project/desktop-app.sh" -Destination "$stage/assets" -Force
+Copy-Item -LiteralPath "$project/denial-command.sh","$project/pen-hardware.sh" -Destination "$stage/assets" -Force
+Copy-Item -LiteralPath $ShellCandidate -Destination "$stage/assets/denial-shell-aot.so" -Force
 Copy-Item -LiteralPath $archive -Destination "$stage/assets/denial-runtime.tar.gz" -Force
 Copy-Item -LiteralPath "$dist/delivery/denial-flutter-engine-source-lock.json" -Destination "$stage/assets" -Force
 $sourcesHtml = Get-Content -LiteralPath "$dist/delivery/index.html" -Raw -Encoding UTF8
@@ -58,10 +64,11 @@ if ($CompositorCandidate) {
     & git -C $CompositorSource archive --format=zip "--output=$stage/assets/denial-compositor-source.zip" HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Could not package compositor source' }
     $candidate = [ordered]@{
-        kind = 'RK3562 experimental compositor candidate'
+        kind = 'RK3562 experimental compositor and shell'
         sourceCommit = $sourceSha.Trim()
         binarySha256 = (Get-FileHash -LiteralPath "$stage/assets/deniald" -Algorithm SHA256).Hash.ToLowerInvariant()
         sourceSha256 = (Get-FileHash -LiteralPath "$stage/assets/denial-compositor-source.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+        shellSha256 = (Get-FileHash -LiteralPath "$stage/assets/denial-shell-aot.so" -Algorithm SHA256).Hash.ToLowerInvariant()
         keyboardBlackScreen = 'Pending diagnosis on the affected device'
     }
     [IO.File]::WriteAllText("$stage/assets/denial-compositor-candidate.json", ($candidate | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
@@ -82,6 +89,9 @@ $compileOptions = @('-std=gnu11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-
     (LinuxPath "$Sdk/include"),(LinuxPath "$project/jsapi.c"),'-o',(LinuxPath $library))
 & wsl.exe -d $Distro -- $compiler @compileOptions
 if ($LASTEXITCODE -ne 0) { throw 'Denial native launcher build failed' }
+
+& wsl.exe -d $Distro -- $compiler -std=gnu11 -O2 -Wall -Wextra -Werror (LinuxPath "$project/wpa-set-psk.c") -o (LinuxPath "$stage/assets/wpa-set-psk")
+if ($LASTEXITCODE -ne 0) { throw 'Denial Wi-Fi control helper build failed' }
 
 $waylandLibrary = LinuxPath "$dist/runtime/system/usr/lib/aarch64-linux-gnu/libwayland-client.so.0"
 $eglCheck = LinuxPath "$stage/assets/settings-egl-check"

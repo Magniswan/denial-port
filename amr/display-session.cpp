@@ -229,19 +229,30 @@ int main(int argc, char** argv) {
   signal(SIGTERM, stop_signal);
   signal(SIGINT, stop_signal);
   signal(SIGPIPE, SIG_IGN);
+  int power_pipe[2];
+  if (pipe2(power_pipe, O_CLOEXEC | O_NONBLOCK)) {
+    close(recovery_pipe[1]);
+    waitpid(recovery, nullptr, 0);
+    return 96;
+  }
   pid_t runner_pid = fork();
   if (runner_pid == 0) {
+    close(power_pipe[1]);
+    if (fcntl(power_pipe[0], F_SETFD, 0) < 0) _exit(126);
+    const std::string power_fd = std::to_string(power_pipe[0]);
+    setenv("DENIAL_PEN_POWER_FD", power_fd.c_str(), 1);
     setpgid(0, 0);
     signal(SIGTERM, SIG_DFL);
     signal(SIGINT, SIG_DFL);
     execv(argv[1], argv + 1);
     _exit(127);
   }
+  close(power_pipe[0]);
   if (runner_pid < 0) stopping = 1;
   if (runner_pid > 0) setpgid(runner_pid, runner_pid);
   Process runner = process(runner_pid);
   if (write(recovery_pipe[1], &runner, sizeof(runner)) != sizeof(runner)) stopping = 1;
-  bool active = false, screen_off = false;
+  bool active = false;
   long long deadline = now_ms() + 45000;
   while (!stopping && alive(runner)) {
     if (!active && access(ready.c_str(), F_OK) == 0) {
@@ -272,21 +283,19 @@ int main(int argc, char** argv) {
         if (action == KeyAction::Home) {
           std::fprintf(stderr, "DENIAL_SESSION_HOME\n");
           stopping = 1;
-        } else if (active && action == KeyAction::ToggleScreen) {
-          screen_off = !screen_off;
-          if (screen_off) {
-            if (!write_file(backlight + "/brightness", "0\n") ||
-                !write_file(backlight + "/bl_power", "4\n")) stopping = 1;
-            if (same(runner)) kill(-runner.pid, SIGSTOP);
-          } else {
-            screen_restore(backlight, brightness);
-            if (same(runner)) kill(-runner.pid, SIGCONT);
-          }
-          std::fprintf(stderr, "DENIAL_SESSION_SCREEN %s\n", screen_off ? "off" : "on");
+        } else if (active && input.fd == power && event.type == EV_KEY &&
+                   event.code == KEY_POWER && (event.value == 0 || event.value == 1)) {
+          const unsigned char key = static_cast<unsigned char>(event.value);
+          ssize_t sent;
+          do {
+            sent = write(power_pipe[1], &key, sizeof(key));
+          } while (sent < 0 && errno == EINTR);
+          if (sent != sizeof(key)) stopping = 1;
         }
       }
     }
   }
+  close(power_pipe[1]);
   stop_runner(runner);
   int status = 0;
   if (runner_pid > 0) while (waitpid(runner_pid, &status, 0) < 0 && errno == EINTR) {}
