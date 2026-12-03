@@ -121,10 +121,11 @@ export LIBSEAT_BACKEND=${LIBSEAT_BACKEND:-builtin}
 export SEATD_VTBOUND=0
 unset DISPLAY WAYLAND_DISPLAY
 
-# Use the verified GPU runtime from the installed Flutter demo. The Mali
-# libraries and kernel modules are not part of the Denial package.
+# Use a verified, local GPU runtime from the device state or the Flutter demo.
+# The GPU libraries and kernel modules are supplied separately.
 DIR=
-for installed in /userdisk/secondary/miniapp/data/mini_app/pkg/8001779591038450/[ab]/assets/wpe-runtime; do
+for installed in "${DENIAL_GPU_RUNTIME_DIR:-$state/gpu-runtime}" \
+    /userdisk/secondary/miniapp/data/mini_app/pkg/8001779591038450/[ab]/assets/wpe-runtime; do
     [ -r "$installed/runtime/gpu-runtime.sh" ] || continue
     if (cd "$installed" && sha256sum -c "$assets/flutter-gpu.sha256" >/dev/null 2>&1); then
         DIR=$installed

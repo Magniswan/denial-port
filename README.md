@@ -69,5 +69,28 @@ Mali 适配层新增编译及链接错误日志和失败着色器源码记录。
 随后运行 `tools/build-amr.ps1`，默认读取 `dist/deniald-panel-candidate`。
 
 本地 ARM64 编译检查、可见区域边界测试和触控端点计算已通过。
-目前设备 ADB 未连接，新布局尚未实机验收。手机模式拉出键盘黑屏的原因
-仍待设备日志诊断，0.1.6 不能作为该问题已修复的证明。
+
+### 0.1.8 桌面和硬件
+
+Orange 真机的 DSI 模式为 480×960，可见面板为 266×960。固件横向布局为
+960×266，旋转 270°，扫描区从 x=107 开始。触控的原始范围为
+0–480、0–960，横轴触控偏移为 113。启动器从固件和连接器读取这些值。
+缺少有效屏幕描述时使用 DRM 模式，触控路径来自固件设备配置。
+`DENIAL_FIRMWARE_PROFILE`、`DENIAL_TOUCH_DEVICE`、`DENIAL_TOUCH_CALIBRATION`
+和 `DENIAL_PANEL_SCALE` 可在启动环境中覆盖。Falcon 接管及 Mali 模块仍受
+已支持的 Orange 系统约束。
+
+Denial 优先复用现有 PulseAudio。如果固件没有运行 PulseAudio，会启动会话
+专用服务并检测 ALSA 播放设备。支持命名 `speaker` 路由的固件会保留原厂
+扬声器及混音器配置，必要时使用 `aplay` 接收 PulseAudio PCM。
+`DENIAL_ALSA_PLAYBACK_PCM` 可选择其他 ALSA PCM。蓝牙管理使用固件的 BlueZ，
+会话 PulseAudio 在可用时订阅 BlueZ 音频设备。
+
+设置、LocalSend 1.19.0 和 Kruftle 0.2.14 通过私有桌面运行时加载。
+`tools/build-desktop-runtime.sh` 验证 Debian ARM64 依赖与两个官方 Release
+包的 SHA-256，并生成 `dist/denial-desktop-apps-arm64.tar.gz`。将归档中的
+`desktop-apps` 目录解包到启动器的 Denial 状态目录。若需使用本机已有的
+Mali 运行时，可在同一状态目录提供 `gpu-runtime`，或设置
+`DENIAL_GPU_RUNTIME_DIR`。启动器执行同一套校验。
+
+手机模式键盘黑屏尚待实机复现和诊断。
