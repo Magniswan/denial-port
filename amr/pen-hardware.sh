@@ -45,6 +45,24 @@ find_wifi() {
     return 1
 }
 
+enable_wifi() {
+    if [ -c /dev/bes2600 ] && command -v hal-wifi >/dev/null 2>&1 &&
+        grep -aq 'rockchip,rk3562-orange' /proc/device-tree/compatible; then
+        # The firmware manager owns this radio and may undo a raw link change.
+        timeout -k 1 5 hal-wifi open >/dev/null 2>&1 || return 1
+    else
+        ip link set "$iface" up || return 1
+    fi
+    for attempt in 1 2 3 4 5; do
+        state=$(wifi_client status | sed -n 's/^wpa_state=//p')
+        case "$state" in
+            ''|INTERFACE_DISABLED) sleep 1 ;;
+            *) return 0 ;;
+        esac
+    done
+    return 1
+}
+
 join_wifi() {
     ssid=$(dialog --title='连接 WPA/WPA2 网络' --entry --entry-label='网络名称（SSID）' \
         --button='下一步:0' --button='返回:1') || return 0
@@ -107,7 +125,7 @@ wifi() {
                 ;;
             4) join_wifi ;;
             5)
-                if ! ip link set "$iface" up; then
+                if ! enable_wifi; then
                     printf '%s\n' '无法开启无线接口。' | message Wi-Fi
                 fi
                 ;;
