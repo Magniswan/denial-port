@@ -53,7 +53,6 @@ setup_desktop_apps() {
         sed -e "s|^Exec=[^[:space:]]*|Exec=$bin/$name|" -e "s|^TryExec=.*|TryExec=$bin/$name|" -e "$icon_option" \
             "$desktop/usr/share/applications/$id.desktop" >"$XDG_DATA_HOME/applications/$id.desktop"
     done
-    printf '\nStartupWMClass=org.localsend.localsend_app\n' >>"$XDG_DATA_HOME/applications/localsend_app.desktop"
     if [ -x "$desktop/opt/pen-notes/bin/pen-wayland" ]; then
         export DENIAL_OSK_PINYIN=$desktop/opt/pen-notes/data/flutter_assets/assets/pinyin.tsv
         cat >"$XDG_DATA_HOME/applications/pen.notes.desktop" <<EOF
