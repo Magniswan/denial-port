@@ -49,6 +49,17 @@ if [ "$mode" = probe ]; then
     exit 0
 fi
 
+# Optional local hardware overrides. Read values as data, never as shell code.
+if [ -r "$state/hardware.conf" ]; then
+    while IFS='=' read -r key value || [ -n "$key" ]; do
+        case "$key" in
+            DENIAL_FIRMWARE_PROFILE|DENIAL_DRM_CONNECTOR|DENIAL_TOUCH_DEVICE|DENIAL_TOUCH_CALIBRATION|DENIAL_PANEL_SCALE|DENIAL_ALSA_PLAYBACK_PCM|DENIAL_GPU_RUNTIME_DIR|DENIAL_HOME_DEVICE|DENIAL_POWER_DEVICE|DENIAL_BACKLIGHT)
+                export "$key=$value"
+                ;;
+        esac
+    done <"$state/hardware.conf"
+fi
+
 card=
 for connector in /sys/class/drm/card[0-9]*-*/status; do
     [ -r "$connector" ] || continue
@@ -56,6 +67,9 @@ for connector in /sys/class/drm/card[0-9]*-*/status; do
     [ "$status" = connected ] || continue
     node=${connector%/*}
     node=${node##*/}
+    if [ -n "${DENIAL_DRM_CONNECTOR:-}" ] && [ "$node" != "$DENIAL_DRM_CONNECTOR" ]; then
+        continue
+    fi
     node=/dev/dri/${node%%-*}
     [ -c "$node" ] || continue
     if [ -n "$card" ] && [ "$card" != "$node" ]; then
@@ -146,8 +160,10 @@ gpu_runtime_init
 . "$assets/touch-runtime.sh"
 . "$assets/desktop-runtime.sh"
 . "$assets/audio-runtime.sh"
+. "$assets/bluetooth-runtime.sh"
 cleanup_session() {
     stop_audio
+    restore_bluetooth
     stop_session_bus
     cleanup_gpu_modules
     cleanup_touch
@@ -193,6 +209,7 @@ if [ -n "${output_config:-}" ]; then
     set -- --output-config "$output_config"
 fi
 start_session_bus
+prepare_bluetooth
 start_audio
 "$loader" --inhibit-cache --preload "$preload" --library-path "$library_path" \
     "$denial" --device "$card" --wayland --no-xwayland --no-polkit-agent \

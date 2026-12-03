@@ -36,13 +36,24 @@ extract 8a54f1dc0f70ef4d9fa3037a29e8713d5580c461675fae9a5ba59b39010513c3 \
     "$downloads/LocalSend-1.19.0-linux-arm-64.deb"
 extract a7d47da4ce7c52c252c922cfc6d09e0d827460b7b02d1ae45972c444dc1d7eae \
     "$downloads/Kruftle-0.2.14-arm64.deb"
+extract 4b3c6b3bc25530290cf231acac4c85b8806dda53ab6376ab22b3ec511b4fb7a0 \
+    "$packages/libopengl0_1.6.0-1_arm64.deb"
+while IFS="$tab" read -r name version sha file; do
+    if [ "$name" = fonts-dejavu-core ]; then
+        extract "$sha" "$downloads/pilot-arm64/$file"
+        break
+    fi
+done <"$downloads/pilot-arm64/inventory.tsv"
 
 libs=$runtime/usr/lib/aarch64-linux-gnu
 test -f "$libs/libEGL_mesa.so.0"
+test -f "$libs/libOpenGL.so.0"
 test -f "$libs/dri/swrast_dri.so"
 test -f "$libs/libvulkan_lvp.so"
 test -f "$runtime/usr/share/vulkan/icd.d/lvp_icd.aarch64.json"
+test -f "$runtime/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 glib-compile-schemas "$runtime/usr/share/glib-2.0/schemas"
+update-mime-database "$runtime/usr/share/mime"
 printf 'arm64-desktop-v1\n' >"$runtime/desktop-runtime-version"
 
 mkdir -p "$root/dist"

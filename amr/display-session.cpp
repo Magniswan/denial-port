@@ -10,6 +10,7 @@
 #include <sys/wait.h>
 #include <poll.h>
 #include <fcntl.h>
+#include <glob.h>
 #include <signal.h>
 #include <unistd.h>
 #include <cerrno>
@@ -102,9 +103,18 @@ void stop_runner(const Process& runner) {
   }
   if (same(runner) && kill(-runner.pid, 0) == 0) kill(-runner.pid, SIGKILL);
 }
-void screen_restore(int brightness) {
-  write_file("/sys/class/backlight/backlight/bl_power", "0\n");
-  write_file("/sys/class/backlight/backlight/brightness", std::to_string(brightness) + "\n");
+std::string backlight_path() {
+  if (const char* path = std::getenv("DENIAL_BACKLIGHT")) return path;
+  glob_t candidates = {};
+  std::string path;
+  if (glob("/sys/class/backlight/*", 0, nullptr, &candidates) == 0 &&
+      candidates.gl_pathc == 1) path = candidates.gl_pathv[0];
+  globfree(&candidates);
+  return path;
+}
+void screen_restore(const std::string& backlight, int brightness) {
+  write_file(backlight + "/bl_power", "0\n");
+  write_file(backlight + "/brightness", std::to_string(brightness) + "\n");
 }
 int key_device(const char* path, const char* expected_name, unsigned key) {
   int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -112,7 +122,7 @@ int key_device(const char* path, const char* expected_name, unsigned key) {
   char name[128] = {};
   unsigned char bits[(KEY_MAX + 8) / 8] = {};
   if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) < 0 ||
-      std::strcmp(name, expected_name) ||
+      (expected_name && std::strcmp(name, expected_name)) ||
       ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(bits)), bits) < 0 ||
       !(bits[key / 8] & (1 << (key % 8)))) {
     close(fd);
@@ -127,7 +137,7 @@ bool touch_file(const std::string& path) {
   return true;
 }
 void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
-             int brightness, int lock_fd) {
+             const std::string& backlight, int brightness, int lock_fd) {
   setsid();
   signal(SIGINT, SIG_IGN);
   signal(SIGTERM, SIG_IGN);
@@ -153,7 +163,7 @@ void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
     send_signal(wrapper, SIGCONT);
   }
   if (stopped(guardian)) send_signal(guardian, SIGCONT);
-  screen_restore(brightness);
+  screen_restore(backlight, brightness);
   std::fprintf(stderr, "DENIAL_SESSION_RESTORED guardian=%d\n", guardian.pid);
   close(pipe_fd);
   close(lock_fd);
@@ -186,10 +196,16 @@ int main(int argc, char** argv) {
   }
   int lock_fd = open("/tmp/flutter-standalone.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB)) return 94;
-  int home = key_device("/dev/input/by-path/adc-keys", "adc-keys", KEY_HOME);
-  int power = key_device("/dev/input/by-path/rk805-pwrkey", "rk805 pwrkey", KEY_POWER);
-  int brightness = std::atoi(read_file("/sys/class/backlight/backlight/brightness").c_str());
-  if (home < 0 || power < 0 || brightness <= 0) {
+  const char* home_path = std::getenv("DENIAL_HOME_DEVICE");
+  const char* power_path = std::getenv("DENIAL_POWER_DEVICE");
+  int home = home_path ? key_device(home_path, nullptr, KEY_HOME)
+                       : key_device("/dev/input/by-path/adc-keys", "adc-keys", KEY_HOME);
+  int power = power_path ? key_device(power_path, nullptr, KEY_POWER)
+                         : key_device("/dev/input/by-path/rk805-pwrkey", "rk805 pwrkey", KEY_POWER);
+  const std::string backlight = backlight_path();
+  int brightness = backlight.empty() ? 0 :
+      std::atoi(read_file(backlight + "/brightness").c_str());
+  if (home < 0 || power < 0 || brightness <= 0 || access((backlight + "/bl_power").c_str(), W_OK)) {
     std::fprintf(stderr, "DENIAL_SESSION_FATAL key/backlight profile unavailable\n");
     return 95;
   }
@@ -207,7 +223,7 @@ int main(int argc, char** argv) {
     close(recovery_pipe[1]);
     close(home);
     close(power);
-    recover(recovery_pipe[0], miniapp, wrapper, guardian, brightness, lock_fd);
+    recover(recovery_pipe[0], miniapp, wrapper, guardian, backlight, brightness, lock_fd);
   }
   close(recovery_pipe[0]);
   signal(SIGTERM, stop_signal);
@@ -259,11 +275,11 @@ int main(int argc, char** argv) {
         } else if (active && action == KeyAction::ToggleScreen) {
           screen_off = !screen_off;
           if (screen_off) {
-            if (!write_file("/sys/class/backlight/backlight/brightness", "0\n") ||
-                !write_file("/sys/class/backlight/backlight/bl_power", "4\n")) stopping = 1;
+            if (!write_file(backlight + "/brightness", "0\n") ||
+                !write_file(backlight + "/bl_power", "4\n")) stopping = 1;
             if (same(runner)) kill(-runner.pid, SIGSTOP);
           } else {
-            screen_restore(brightness);
+            screen_restore(backlight, brightness);
             if (same(runner)) kill(-runner.pid, SIGCONT);
           }
           std::fprintf(stderr, "DENIAL_SESSION_SCREEN %s\n", screen_off ? "off" : "on");

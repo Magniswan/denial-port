@@ -6,8 +6,15 @@ desktop=$DENIAL_PORT_DESKTOP
 libs=$desktop/usr/lib/aarch64-linux-gnu:$desktop/lib/aarch64-linux-gnu
 export XDG_DATA_DIRS=$desktop/usr/share:$runtime/denial/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 export GDK_BACKEND=wayland
+export XKB_CONFIG_ROOT=$runtime/system/usr/share/X11/xkb
+export XLOCALEDIR=$desktop/usr/share/X11/locale
+if [ -r "$XDG_RUNTIME_DIR/denial-fonts.conf" ]; then
+    export FONTCONFIG_FILE=$XDG_RUNTIME_DIR/denial-fonts.conf
+fi
 export GSETTINGS_SCHEMA_DIR=$desktop/usr/share/glib-2.0/schemas
-export GDK_PIXBUF_MODULE_FILE=$XDG_RUNTIME_DIR/denial-pixbuf-loaders.cache
+if [ -r "$XDG_RUNTIME_DIR/denial-pixbuf-loaders.cache" ]; then
+    export GDK_PIXBUF_MODULE_FILE=$XDG_RUNTIME_DIR/denial-pixbuf-loaders.cache
+fi
 export LIBGL_DRIVERS_PATH=$desktop/usr/lib/aarch64-linux-gnu/dri:$runtime/system/usr/lib/aarch64-linux-gnu/dri
 export LIBGL_ALWAYS_SOFTWARE=1
 export __EGL_VENDOR_LIBRARY_FILENAMES=$XDG_RUNTIME_DIR/denial-mesa-egl.json
@@ -27,5 +34,5 @@ case "$app" in
     kruftle) bundle=$desktop/usr/lib/kruftle ;;
     *) exit 2 ;;
 esac
-export LD_LIBRARY_PATH=$bundle/lib:$libs:$runtime/system/usr/lib/denial-client-libs
+export LD_LIBRARY_PATH=$bundle/lib:$libs
 exec "$bundle/$app" "$@"

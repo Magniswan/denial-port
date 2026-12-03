@@ -17,23 +17,27 @@ setup_desktop_apps() {
     export DENIAL_SETTINGS_BINARY=$bin/denial-settings
     export XDG_DATA_DIRS=$desktop/usr/share:$runtime/denial/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
     mkdir -p "$XDG_DATA_HOME/applications"
-    sed "s|^Exec=.*|Exec=$bin/denial-settings|" \
+    sed -e "s|^Exec=.*|Exec=$bin/denial-settings|" -e "s|^TryExec=.*|TryExec=$bin/denial-settings|" \
         "$runtime/denial/usr/share/applications/org.denialwm.Settings.desktop" \
         >"$XDG_DATA_HOME/applications/org.denialwm.Settings.desktop"
-    sed "s|^Exec=.*|Exec=$bin/denial-settings --welcome|" \
+    sed -e "s|^Exec=.*|Exec=$bin/denial-settings --welcome|" -e "s|^TryExec=.*|TryExec=$bin/denial-settings|" \
         "$runtime/denial/usr/share/applications/org.denialwm.Welcome.desktop" \
         >"$XDG_DATA_HOME/applications/org.denialwm.Welcome.desktop"
     for entry in localsend_app:localsend_app kruftle:com.dizitart.kruftle; do
         name=${entry%:*}
         id=${entry#*:}
-        sed -e "s|^Exec=.*|Exec=$bin/$name|" -e "s|^TryExec=.*|TryExec=$bin/$name|" \
+        sed -e "s|^Exec=[^[:space:]]*|Exec=$bin/$name|" -e "s|^TryExec=.*|TryExec=$bin/$name|" \
             "$desktop/usr/share/applications/$id.desktop" >"$XDG_DATA_HOME/applications/$id.desktop"
     done
+    printf '\nStartupWMClass=org.localsend.localsend_app\n' >>"$XDG_DATA_HOME/applications/localsend_app.desktop"
+    export XLOCALEDIR=$desktop/usr/share/X11/locale
     lib=$desktop/usr/lib/aarch64-linux-gnu
-    sed "s|\(\"library_path\"[[:space:]]*:[[:space:]]*\).*|\1\"$lib/libvulkan_lvp.so\",|" \
+    sed "s|/usr/lib/aarch64-linux-gnu/libvulkan_lvp.so|$lib/libvulkan_lvp.so|" \
         "$desktop/usr/share/vulkan/icd.d/lvp_icd.aarch64.json" >"$XDG_RUNTIME_DIR/denial-lavapipe.json"
     printf '{"file_format_version":"1.0.0","ICD":{"library_path":"%s/libEGL_mesa.so.0"}}\n' "$lib" \
         >"$XDG_RUNTIME_DIR/denial-mesa-egl.json"
+    sed "/<\/fontconfig>/i\  <dir>$desktop/usr/share/fonts</dir>" "$assets/fonts.conf" \
+        >"$XDG_RUNTIME_DIR/denial-fonts.conf"
     if [ -r "$desktop/pixbuf-loaders.cache" ]; then
         sed "s|/usr/lib/aarch64-linux-gnu/gdk-pixbuf|$lib/gdk-pixbuf|g" "$desktop/pixbuf-loaders.cache" \
             >"$XDG_RUNTIME_DIR/denial-pixbuf-loaders.cache"

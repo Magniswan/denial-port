@@ -70,26 +70,32 @@ Mali 适配层新增编译及链接错误日志和失败着色器源码记录。
 
 本地 ARM64 编译检查、可见区域边界测试和触控端点计算已通过。
 
-### 0.1.8 桌面和硬件
+### 0.1.9 桌面和硬件
 
 Orange 真机的 DSI 模式为 480×960，可见面板为 266×960。固件横向布局为
 960×266，旋转 270°，扫描区从 x=107 开始。触控的原始范围为
 0–480、0–960，横轴触控偏移为 113。启动器从固件和连接器读取这些值。
 缺少有效屏幕描述时使用 DRM 模式，触控路径来自固件设备配置。
 `DENIAL_FIRMWARE_PROFILE`、`DENIAL_TOUCH_DEVICE`、`DENIAL_TOUCH_CALIBRATION`
-和 `DENIAL_PANEL_SCALE` 可在启动环境中覆盖。Falcon 接管及 Mali 模块仍受
-已支持的 Orange 系统约束。
+和 `DENIAL_PANEL_SCALE` 可覆盖自动检测。可在 Denial 状态目录创建
+`hardware.conf`，按 `KEY=value` 每行填写一项。也支持
+`DENIAL_DRM_CONNECTOR`、`DENIAL_HOME_DEVICE`、`DENIAL_POWER_DEVICE`
+和 `DENIAL_BACKLIGHT`。Falcon 接管及 Mali 模块仍受已支持的 Orange 系统约束。
 
 Denial 优先复用现有 PulseAudio。如果固件没有运行 PulseAudio，会启动会话
 专用服务并检测 ALSA 播放设备。支持命名 `speaker` 路由的固件会保留原厂
 扬声器及混音器配置，必要时使用 `aplay` 接收 PulseAudio PCM。
 `DENIAL_ALSA_PLAYBACK_PCM` 可选择其他 ALSA PCM。蓝牙管理使用固件的 BlueZ，
-会话 PulseAudio 在可用时订阅 BlueZ 音频设备。
+会话 PulseAudio 在可用时订阅 BlueZ 音频设备。Orange 的 BES 传输层在
+Denial 会话内唤醒，BlueZ 仍负责开关和配对，退出时恢复原来的关闭状态。
 
 设置、LocalSend 1.19.0 和 Kruftle 0.2.14 通过私有桌面运行时加载。
 `tools/build-desktop-runtime.sh` 验证 Debian ARM64 依赖与两个官方 Release
-包的 SHA-256，并生成 `dist/denial-desktop-apps-arm64.tar.gz`。将归档中的
-`desktop-apps` 目录解包到启动器的 Denial 状态目录。若需使用本机已有的
+包的 SHA-256，并生成 `dist/denial-desktop-apps-arm64.tar.gz`。脚本使用
+`../downloads/desktop-arm64/inventory.tsv` 和现有的 `pilot-arm64` 清单，
+以及 Debian Bookworm 的 `libopengl0_1.6.0-1_arm64.deb`。在词典笔上用
+`gzip -dc` 和 `tar -xf -` 将归档中的 `desktop-apps` 目录解包到启动器的
+Denial 状态目录。若需使用本机已有的
 Mali 运行时，可在同一状态目录提供 `gpu-runtime`，或设置
 `DENIAL_GPU_RUNTIME_DIR`。启动器执行同一套校验。
 

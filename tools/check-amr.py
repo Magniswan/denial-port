@@ -21,6 +21,7 @@ with zipfile.ZipFile(archive) as amr:
         "assets/run-denial.sh",
         "assets/touch-runtime.sh",
         "assets/audio-runtime.sh",
+        "assets/bluetooth-runtime.sh",
         "assets/desktop-runtime.sh",
         "assets/desktop-app.sh",
         "assets/panel-profile.awk",
