@@ -92,14 +92,14 @@ test "$mode" = session
 test -n "$DENIAL_SESSION_READY" && test -n "$DENIAL_SESSION_RELEASED"
 
 firmware_profile=${DENIAL_FIRMWARE_PROFILE:-/etc/miniapp/resources/cfg.json}
+connector_dir=${selected_connector%/*}
+connector_id=${connector_dir##*/}
+output=${connector_id#*-}
+native_mode=$(head -n 1 "$connector_dir/modes")
+native_width=${native_mode%x*}
+native_height=${native_mode#*x}
 # The controller mode provides timing. A panel profile describes the visible area.
 if [ -x "$assets/deniald" ] && [ -r "$firmware_profile" ]; then
-    connector_dir=${selected_connector%/*}
-    connector_id=${connector_dir##*/}
-    output=${connector_id#*-}
-    native_mode=$(head -n 1 "$connector_dir/modes")
-    native_width=${native_mode%x*}
-    native_height=${native_mode#*x}
     if awk -v mode_width="$native_width" -v mode_height="$native_height" \
         -f "$assets/panel-profile.awk" "$firmware_profile" >"$state/panel-profile"; then
         IFS=, read -r panel_x panel_y panel_width panel_height panel_rotation <"$state/panel-profile"
@@ -177,6 +177,10 @@ if ! probe_gpu; then
     exit 1
 fi
 setup_touch
+if welcome_window_exceeds_output "${panel_width:-$native_width}" "${panel_height:-$native_height}" \
+    "${panel_rotation:-0}" "${DENIAL_PANEL_SCALE:-1}"; then
+    export DENIAL_DEFER_WELCOME=1
+fi
 setup_desktop_apps
 unset LD_LIBRARY_PATH LD_PRELOAD LIBGL_DRIVERS_PATH __EGL_VENDOR_LIBRARY_FILENAMES LIBGL_ALWAYS_SOFTWARE
 library_path=$assets/mali:$MALI_LIB:$library_path

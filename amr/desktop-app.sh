@@ -22,6 +22,11 @@ export __EGL_VENDOR_LIBRARY_FILENAMES=$XDG_RUNTIME_DIR/denial-mesa-egl.json
 app=${0##*/}
 case "$app" in
     denial-settings)
+        if [ "${DENIAL_DEFER_WELCOME:-0}" = 1 ] && [ "$#" -eq 2 ] &&
+           [ "$1" = --welcome ] && [ "$2" = --autostart ]; then
+            echo 'DENIAL_WELCOME deferred because the output is smaller than the Welcome window'
+            exit 0
+        fi
         export VK_DRIVER_FILES="$XDG_RUNTIME_DIR/denial-lavapipe.json"
         export VK_ICD_FILENAMES=$VK_DRIVER_FILES
         export LP_NUM_THREADS=${DENIAL_SOFTWARE_RENDER_THREADS:-2}

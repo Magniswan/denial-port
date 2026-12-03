@@ -1,5 +1,20 @@
 #!/bin/sh
 
+welcome_window_exceeds_output() {
+    # The upstream Welcome toplevel has a 900x648 logical size.
+    awk -v width="$1" -v height="$2" -v rotation="$3" -v scale="$4" '
+        BEGIN {
+            if (width <= 0 || height <= 0 || scale <= 0) exit 1
+            if (rotation == 90 || rotation == 270) {
+                temp = width
+                width = height
+                height = temp
+            }
+            exit !(width < 900 * scale || height < 648 * scale)
+        }
+    '
+}
+
 setup_desktop_apps() {
     desktop=$state/desktop-apps
     if [ ! -f "$desktop/desktop-runtime-version" ]; then
