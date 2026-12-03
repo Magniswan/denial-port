@@ -28,6 +28,9 @@ with zipfile.ZipFile(archive) as amr:
         "assets/pen-hardware.sh",
         "assets/wpa-set-psk",
         "assets/settings-egl-check",
+        "assets/settings-gpu/libEGL.so.1",
+        "assets/settings-gpu/libwayland-egl.so.1",
+        "assets/pen-system.sh",
         "assets/panel-profile.awk",
         "assets/display-session",
         "assets/flutter-gpu.sha256",
@@ -52,6 +55,12 @@ with zipfile.ZipFile(archive) as amr:
                 raise ValueError(f"Candidate checksum differs: {path}")
         if len(candidate["sourceCommit"]) != 40:
             raise ValueError("Missing compositor source commit")
+    for path in ("assets/settings-gpu/libEGL.so.1", "assets/settings-egl-check"):
+        elf = amr.read(path)
+        if elf[:6] != b"\x7fELF\x02\x01" or int.from_bytes(elf[18:20], "little") != 183:
+            raise ValueError(f"Settings GPU component is not little-endian ARM64: {path}")
+    if amr.read("assets/settings-gpu/libEGL.so.1") != amr.read("assets/settings-gpu/libwayland-egl.so.1"):
+        raise ValueError("Private EGL and Wayland-EGL bridge differ")
     with amr.open("assets/denial-runtime.tar.gz") as payload:
         digest = hashlib.sha256()
         for chunk in iter(lambda: payload.read(1024 * 1024), b""):

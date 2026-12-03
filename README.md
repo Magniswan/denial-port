@@ -133,3 +133,29 @@ V4L2 采集节点。其余固件相机接口需要在对应设备上确认。
 让支持 NV12 的相机也可以保存 JPEG。
 0.1.14 在有道 Orange BES 固件上调用原厂 Wi-Fi 服务开启无线接口，
 其他设备使用标准 Linux 网络接口。
+
+### 0.1.15 设置 GPU 与电源适配候选
+
+设置默认的软件 Vulkan 路径与桌面 Mali GLES 是两个独立的渲染器。
+本候选为现有、已校验的 Mali GBM 运行时增加私有 Wayland EGL 桥接，
+使用 linux-dmabuf 提交 GPU 缓冲区，不经过 CPU 像素读回。
+设置每次启动先运行无窗口角色的 GPU 探针，检查 Mali renderer、
+红/绿像素读回、缓冲提交与 16×16 到 24×20 的窗口缩放。
+探针通过后禁用该进程的 Vulkan ICD，使 GPUI 使用 GLES；失败时仍使用
+Lavapipe。`run/settings-egl-check.log` 保存原因，`run/settings-renderer`
+记录启动器选择的路径；此文件不等于 GPUI 实际适配器或流畅度证明。
+私有驱动不会替换固件图形库。协议文件来自 wayland-protocols 1.36 的
+`stable/linux-dmabuf/linux-dmabuf-v1.xml`，保留上游许可。
+
+电源键短按经 Denial 的 DPMS 亮灭屏，长按 500ms 打开原有电源菜单。
+菜单继续沿用明确确认后执行的流程；词典笔使用私有固件 adapter 查询
+重启、关机能力，关机调用原厂 `safe_powerdown nodelay`，接电时可能进入
+固件的充电重启路径。OTA 进行中拒绝这两项操作。整机休眠及冬眠尚未
+完成外围设备和唤醒适配，因此返回不支持。没有新增全局 D-Bus 服务，
+词典笔会话停止重试不存在的 logind 锁屏、休眠监听器。
+
+构建和自动检查：`tools/build-settings-gpu.sh`、
+`tools/test-settings-renderer.sh`、`tools/test-pen-system.dart`、
+`tools/test-power-policy.rs`。当前候选的源码、ARM64 编译、启动器失败路径、
+系统能力查询及电源策略测试已通过。GPU 桥接的实机缓冲提交、GPUI 设置
+渲染器、持续操作帧率和电源菜单实体按键验收仍待 Denial 桌面开启后完成。

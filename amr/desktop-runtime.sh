@@ -23,6 +23,9 @@ setup_desktop_apps() {
     fi
     export DENIAL_PORT_DESKTOP=$desktop DENIAL_PORT_RUNTIME=$runtime
     export DENIAL_SETTINGS_EGL_CHECK=$assets/settings-egl-check
+    export DENIAL_SETTINGS_GPU_DIR=$assets/settings-gpu
+    export DENIAL_SETTINGS_GPU_LIBS=$MALI_LIB
+    export DENIAL_SETTINGS_DRM_DEVICE=$card
     chmod 700 "$DENIAL_SETTINGS_EGL_CHECK"
     bin=$XDG_RUNTIME_DIR/denial-bin
     mkdir -p "$bin"

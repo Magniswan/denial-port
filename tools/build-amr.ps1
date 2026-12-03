@@ -36,11 +36,16 @@ if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expectedHas
     throw 'Denial runtime archive checksum mismatch'
 }
 
-[void](New-Item -ItemType Directory -Path $stage,"$stage/assets/mali","$stage/libs" -Force)
+[void](New-Item -ItemType Directory -Path $stage,"$stage/assets/mali","$stage/assets/settings-gpu","$stage/libs" -Force)
+& wsl.exe -d $Distro -- sh (LinuxPath "$root/tools/build-settings-gpu.sh")
+if ($LASTEXITCODE -ne 0) { throw 'Settings GPU bridge build failed' }
+Copy-Item -LiteralPath "$dist/settings-gpu/libEGL.so.1" -Destination "$stage/assets/settings-gpu/libEGL.so.1" -Force
+# Falcon's asset packer does not preserve symlinks.
+Copy-Item -LiteralPath "$dist/settings-gpu/libEGL.so.1" -Destination "$stage/assets/settings-gpu/libwayland-egl.so.1" -Force
 Copy-Item -LiteralPath "$project/src" -Destination $stage -Recurse -Force
 Copy-Item -LiteralPath "$project/package.json" -Destination $stage -Force
 Copy-Item -LiteralPath "$project/run-denial.sh","$project/fonts.conf","$project/flutter-gpu.sha256","$project/touch-runtime.sh","$project/panel-profile.awk","$project/audio-runtime.sh","$project/bluetooth-runtime.sh","$project/desktop-runtime.sh","$project/desktop-app.sh" -Destination "$stage/assets" -Force
-Copy-Item -LiteralPath "$project/denial-command.sh","$project/pen-hardware.sh" -Destination "$stage/assets" -Force
+Copy-Item -LiteralPath "$project/denial-command.sh","$project/pen-hardware.sh","$project/pen-system.sh" -Destination "$stage/assets" -Force
 Copy-Item -LiteralPath $ShellCandidate -Destination "$stage/assets/denial-shell-aot.so" -Force
 Copy-Item -LiteralPath $archive -Destination "$stage/assets/denial-runtime.tar.gz" -Force
 Copy-Item -LiteralPath "$dist/delivery/denial-flutter-engine-source-lock.json" -Destination "$stage/assets" -Force

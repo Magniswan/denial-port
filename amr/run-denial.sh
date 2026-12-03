@@ -152,6 +152,7 @@ if [ "${DENIAL_USE_STOCK_SHELL:-0}" != 1 ] && [ -s "$assets/denial-shell-aot.so"
 fi
 export DENIAL_COMPOSITOR_BINARY=$assets/denial-command.sh
 export DENIAL_PORT_COMPOSITOR=$denial DENIAL_PORT_LOADER=$loader DENIAL_PORT_LIBRARY_PATH=$library_path
+export DENIAL_PEN_SYSTEM_HELPER=$assets/pen-system.sh
 chmod 700 "$DENIAL_COMPOSITOR_BINARY"
 if [ ! -e "$XDG_DATA_HOME/fonts" ]; then
     ln -s "$runtime/share/fonts" "$XDG_DATA_HOME/fonts"

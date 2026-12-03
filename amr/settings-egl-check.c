@@ -51,8 +51,9 @@ int main(void)
     unsigned (*swap_buffers)(EglHandle, EglHandle) = dlsym(egl, "eglSwapBuffers");
     void *(*window_create)(struct wl_surface *, int, int) =
         dlsym(wayland_egl, "wl_egl_window_create");
+    void (*window_resize)(void *, int, int, int, int) = dlsym(wayland_egl, "wl_egl_window_resize");
     if ((!get_display && !get_display_core) || !initialize || !bind_api || !choose_config || !create_context ||
-        !create_surface || !make_current || !swap_buffers || !window_create)
+        !create_surface || !make_current || !swap_buffers || !window_create || !window_resize)
         return 2;
 
     struct wl_display *wayland = wl_display_connect(NULL);
@@ -62,8 +63,10 @@ int main(void)
     struct wl_registry *registry = wl_display_get_registry(wayland);
     const struct wl_registry_listener listener = {bind_compositor, ignore_global_removal};
     if (!registry || wl_registry_add_listener(registry, &listener, &compositor) < 0 ||
-        wl_display_roundtrip(wayland) < 0 || !compositor)
+        wl_display_roundtrip(wayland) < 0 || !compositor) {
+        fprintf(stderr, "DENIAL_SETTINGS_EGL registry error=%d compositor=%p\n", wl_display_get_error(wayland), (void *)compositor);
         return 4;
+    }
 
     EglHandle display = get_display_core ? get_display_core(0x31D8, wayland, NULL) :
         get_display(0x31D8, wayland, NULL); /* EGL_PLATFORM_WAYLAND_KHR */
@@ -107,6 +110,16 @@ int main(void)
     if (pixel[0] != 255 || pixel[1] != 0 || pixel[2] != 0 || pixel[3] != 255 ||
         !swap_buffers(display, surface) || wl_display_roundtrip(wayland) < 0)
         return 10;
+    // The app resizes its EGL window after creation. Exercise this before
+    // accepting a bridge; a single successful 16x16 frame is insufficient.
+    window_resize(window, 24, 20, 0, 0);
+    if (!make_current(display, surface, surface, context)) return 11;
+    gl_clear_color(0, 1, 0, 1);
+    gl_clear(0x4000);
+    gl_read_pixels(23, 19, 1, 1, 0x1908, 0x1401, pixel);
+    if (pixel[0] != 0 || pixel[1] != 255 || pixel[2] != 0 || pixel[3] != 255 ||
+        !swap_buffers(display, surface) || wl_display_roundtrip(wayland) < 0) return 12;
     puts(renderer);
+    puts("DENIAL_SETTINGS_EGL buffer-submit=ok resize=24x20");
     return 0;
 }

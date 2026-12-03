@@ -34,6 +34,41 @@ case "$app" in
         loader=$system_libs/ld-linux-aarch64.so.1
         settings=$runtime/denial/usr/lib/denial-apps/settings
         settings_libs=$libs:$system_libs:$runtime/system/lib/aarch64-linux-gnu
+        bridge=${DENIAL_SETTINGS_GPU_DIR:-}
+        gpu=${DENIAL_SETTINGS_GPU_LIBS:-}
+        if [ -n "$bridge" ] && [ -r "$bridge/libEGL.so.1" ] &&
+           [ -r "$gpu/libwpe-mali-gbm-compat.so" ] &&
+           [ -x "${DENIAL_SETTINGS_EGL_CHECK:-}" ]; then
+            gpu_libs=$bridge:$gpu:$settings_libs
+            # Make the vendor global before its RTLD_NEXT compatibility shim
+            # is used. A probe opened with RTLD_LOCAL otherwise cannot resolve
+            # gbm_create_device through the preloaded shim.
+            gpu_preload=$bridge/libEGL.so.1:$gpu/libwpe-mali-gbm-compat.so:$gpu/libmali_hook.so.1:$gpu/libmali.so.1
+            if (
+                unset LIBGL_ALWAYS_SOFTWARE __EGL_VENDOR_LIBRARY_FILENAMES LD_LIBRARY_PATH LD_PRELOAD
+                timeout -k 1 5 "$loader" --inhibit-cache --preload "$gpu_preload" \
+                    --library-path "$gpu_libs" "$DENIAL_SETTINGS_EGL_CHECK"
+            ) >"$XDG_RUNTIME_DIR/settings-egl-check.log" 2>&1; then
+                if (
+                    unset LIBGL_ALWAYS_SOFTWARE __EGL_VENDOR_LIBRARY_FILENAMES LD_LIBRARY_PATH LD_PRELOAD
+                    # This firmware's Vulkan driver has no Wayland surface.
+                    # With Vulkan unavailable, GPUI selects its GLES backend.
+                    export VK_DRIVER_FILES=/dev/null VK_ICD_FILENAMES=/dev/null
+                    echo 'gpu=gbm-dmabuf' >"$XDG_RUNTIME_DIR/settings-renderer"
+                    exec "$loader" --inhibit-cache --preload "$gpu_preload" \
+                        --library-path "$gpu_libs" "$settings" "$@"
+                ); then
+                    exit 0
+                else
+                    status=$?
+                    case "$status" in 129|130|137|143) exit "$status" ;; esac
+                    printf 'Settings GBM GLES exited (%s), using software\n' "$status" \
+                        >>"$XDG_RUNTIME_DIR/settings-egl-check.log"
+                fi
+            else
+                printf 'Settings GBM GLES probe failed (%s)\n' "$?" >>"$XDG_RUNTIME_DIR/settings-egl-check.log"
+            fi
+        fi
         mali=${DENIAL_SETTINGS_MALI_DIR:-}
         if [ -n "$mali" ] && [ -r "$mali/mali/libEGL.so.1" ] &&
             [ -x "${DENIAL_SETTINGS_EGL_CHECK:-}" ]; then
@@ -59,6 +94,7 @@ case "$app" in
                     >>"$XDG_RUNTIME_DIR/settings-egl-check.log"
             fi
         fi
+        echo 'software=lavapipe' >"$XDG_RUNTIME_DIR/settings-renderer"
         exec "$loader" --inhibit-cache --library-path "$settings_libs" "$settings" "$@"
         ;;
     localsend_app)
