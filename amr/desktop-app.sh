@@ -30,7 +30,10 @@ case "$app" in
             --library-path "$libs:$system_libs:$runtime/system/lib/aarch64-linux-gnu" \
             "$runtime/denial/usr/lib/denial-apps/settings" "$@"
         ;;
-    localsend_app) bundle=$desktop/opt/localsend_app ;;
+    localsend_app)
+        bundle=$desktop/opt/localsend_app
+        export GDK_GL=${GDK_GL:-gles}
+        ;;
     kruftle) bundle=$desktop/usr/lib/kruftle ;;
     *) exit 2 ;;
 esac
