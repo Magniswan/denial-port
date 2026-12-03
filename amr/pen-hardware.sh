@@ -77,12 +77,19 @@ wifi() {
     fi
     while :; do
         choice=0
-        wifi_client status | awk -F= '/^(ssid|wpa_state|ip_address|freq)=/ { print }' | \
-            dialog --title="Wi-Fi ($iface)" --text-info --button='扫描:2' \
-                --button='已保存:3' --button='新网络:4' --button='关闭:0' || choice=$?
+        status=$(wifi_client status)
+        if printf '%s\n' "$status" | grep -Fxq wpa_state=INTERFACE_DISABLED; then
+            printf '%s\n' '无线接口已关闭。' | \
+                dialog --title="Wi-Fi ($iface)" --text-info --button='开启 Wi-Fi:5' \
+                    --button='关闭:0' || choice=$?
+        else
+            printf '%s\n' "$status" | awk -F= '/^(ssid|wpa_state|ip_address|freq)=/ { print }' | \
+                dialog --title="Wi-Fi ($iface)" --text-info --button='扫描:2' \
+                    --button='已保存:3' --button='新网络:4' --button='关闭:0' || choice=$?
+        fi
         case "$choice" in
             2)
-                if [ "$(wifi_client scan)" = OK ]; then sleep 2; fi
+                if [ "$(wifi_client scan)" = OK ]; then sleep 4; fi
                 wifi_client scan_results | awk -F '\t' 'NR > 1 && NF >= 5 { print $5 "  " $3 " dBm" }' | message '附近网络'
                 ;;
             3)
@@ -99,6 +106,11 @@ wifi() {
                 fi
                 ;;
             4) join_wifi ;;
+            5)
+                if ! ip link set "$iface" up; then
+                    printf '%s\n' '无法开启无线接口。' | message Wi-Fi
+                fi
+                ;;
             *) return ;;
         esac
     done
@@ -107,28 +119,57 @@ wifi() {
 camera_nodes() {
     for node in /dev/video[0-9]*; do
         [ -c "$node" ] || continue
-        if packaged v4l2-ctl -d "$node" --list-formats 2>/dev/null | grep -q "'MJPG'"; then
-            printf '%s\n' "$node"
-        fi
+        if camera_mode "$node" >/dev/null; then printf '%s\n' "$node"; fi
     done
 }
 
+camera_mode() {
+    formats=$(packaged v4l2-ctl -d "$1" --list-formats 2>/dev/null) || return 1
+    if printf '%s\n' "$formats" | grep -q "'MJPG'"; then
+        printf '%s\n' MJPG
+    elif [ "$camera_can_encode" = 1 ] &&
+        printf '%s\n' "$formats" | grep -q "'NV12'"; then
+        printf '%s\n' NV12
+    else
+        return 1
+    fi
+}
+
+capture_photo() {
+    case "$1" in
+        MJPG)
+            timeout -k 1 8 "$loader" --inhibit-cache --library-path "$libraries" "$desktop/usr/bin/v4l2-ctl" \
+                -d "$node" --set-fmt-video=pixelformat=MJPG --stream-mmap=3 --stream-skip=3 \
+                --stream-count=1 --stream-to="$photo"
+            ;;
+        NV12)
+            timeout -k 1 8 gst-launch-1.0 -q v4l2src "device=$node" num-buffers=1 io-mode=mmap \
+                ! video/x-raw,format=NV12 ! jpegenc snapshot=true ! filesink "location=$photo"
+            ;;
+    esac
+}
+
 camera() {
+    camera_can_encode=0
+    if command -v gst-launch-1.0 >/dev/null 2>&1 &&
+        gst-inspect-1.0 v4l2src >/dev/null 2>&1 &&
+        gst-inspect-1.0 jpegenc >/dev/null 2>&1; then
+        camera_can_encode=1
+    fi
     nodes=$(camera_nodes)
     if [ -z "$nodes" ]; then
-        printf '%s\n' '没有发现可直接拍摄 JPEG 的 V4L2 视频输入。内建相机可能需要固件的专用接口。' | message 相机
+        printf '%s\n' '没有发现支持拍照的 V4L2 视频输入。' | message 相机
         return
     fi
     node=$(printf '%s\n' "$nodes" | dialog --list --title='相机' --column='视频输入' \
         --separator='' --button='拍照:0' --button='返回:1') || return 0
     printf '%s\n' "$nodes" | grep -Fxq -- "$node" || return 0
+    mode=$(camera_mode "$node") || return 0
     pictures=$XDG_DATA_HOME/Pictures
     mkdir -p "$pictures"
     photo=$(mktemp "$pictures/.camera.XXXXXX")
     trap 'rm -f -- "$photo"' EXIT
-    if timeout -k 1 8 "$loader" --inhibit-cache --library-path "$libraries" "$desktop/usr/bin/v4l2-ctl" \
-        -d "$node" --set-fmt-video=pixelformat=MJPG --stream-mmap=3 --stream-skip=3 \
-        --stream-count=1 --stream-to="$photo" >/dev/null 2>&1 &&
+    if capture_photo "$mode" >/dev/null 2>&1 &&
         [ "$(od -An -N2 -tx1 "$photo" | tr -d ' \n')" = ffd8 ]; then
         target=$pictures/Camera-$(date +%Y%m%d-%H%M%S)-${photo##*.}.jpg
         mv "$photo" "$target"

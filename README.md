@@ -128,3 +128,6 @@ Mali 驱动目录，使用 `mali/libEGL.so.1` 和 `mali/libwayland-egl.so.1` 的
 会话中添加 WPA/WPA2 网络。可用 `DENIAL_WIFI_INTERFACE` 或
 `DENIAL_WPA_CONTROL_DIR` 指定接口。相机入口支持提供 MJPEG 格式的
 V4L2 采集节点。其余固件相机接口需要在对应设备上确认。
+
+0.1.13 在设备工具中加入无线接口开启操作，并复用固件的 GStreamer，
+让支持 NV12 的相机也可以保存 JPEG。
