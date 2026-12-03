@@ -35,7 +35,7 @@ if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expectedHas
 [void](New-Item -ItemType Directory -Path $stage,"$stage/assets/mali","$stage/libs" -Force)
 Copy-Item -LiteralPath "$project/src" -Destination $stage -Recurse -Force
 Copy-Item -LiteralPath "$project/package.json" -Destination $stage -Force
-Copy-Item -LiteralPath "$project/run-denial.sh","$project/fonts.conf","$project/flutter-gpu.sha256","$project/touch-runtime.sh","$project/panel-profile.awk" -Destination "$stage/assets" -Force
+Copy-Item -LiteralPath "$project/run-denial.sh","$project/fonts.conf","$project/flutter-gpu.sha256","$project/touch-runtime.sh","$project/panel-profile.awk","$project/audio-runtime.sh","$project/desktop-runtime.sh","$project/desktop-app.sh" -Destination "$stage/assets" -Force
 Copy-Item -LiteralPath $archive -Destination "$stage/assets/denial-runtime.tar.gz" -Force
 Copy-Item -LiteralPath "$dist/delivery/denial-flutter-engine-source-lock.json" -Destination "$stage/assets" -Force
 $sourcesHtml = Get-Content -LiteralPath "$dist/delivery/index.html" -Raw -Encoding UTF8

@@ -10,13 +10,12 @@ in_screen {
     if (value ~ /^[0-9]+$/) screen[key] = value + 0
 }
 END {
-    required = "width height xoffset yoffset direction tp_direction tp_xoffset tp_yoffset"
+    required = "width height xoffset yoffset direction"
     count = split(required, keys, " ")
     for (i = 1; i <= count; ++i) {
         if (!(keys[i] in screen)) exit 2
     }
     rotation = screen["direction"]
-    if (rotation != screen["tp_direction"]) exit 3
     if (rotation == 90 || rotation == 270) {
         width = screen["height"]
         height = screen["width"]
@@ -29,9 +28,9 @@ END {
         y = screen["yoffset"]
     } else exit 4
     if (width <= 0 || height <= 0 || x + width > mode_width || y + height > mode_height) exit 5
-    # On the supported Orange profile touch axes and DRM use the same native
-    # axis ranges, as verified with EVIOCGABS on hyn_ts.
     printf "%d,%d,%d,%d,%d\n", x, y, width, height, rotation
-    printf "%.10f 0 %.10f 0 %.10f %.10f\n", mode_width / width,
-        -screen["tp_xoffset"] / width, mode_height / height, -screen["tp_yoffset"] / height
+    if (("tp_direction" in screen) && rotation == screen["tp_direction"] &&
+        ("tp_xoffset" in screen) && ("tp_yoffset" in screen))
+        printf "%.10f 0 %.10f 0 %.10f %.10f\n", mode_width / width,
+            -screen["tp_xoffset"] / width, mode_height / height, -screen["tp_yoffset"] / height
 }

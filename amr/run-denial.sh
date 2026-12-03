@@ -77,23 +77,27 @@ fi
 test "$mode" = session
 test -n "$DENIAL_SESSION_READY" && test -n "$DENIAL_SESSION_RELEASED"
 
-# Use the controller mode for timing and the firmware's visible rectangle for
-# layout. The compositor candidate implements DENIAL_OUTPUT_VIEWPORT.
-if [ -x "$assets/deniald" ]; then
+firmware_profile=${DENIAL_FIRMWARE_PROFILE:-/etc/miniapp/resources/cfg.json}
+# The controller mode provides timing. A panel profile describes the visible area.
+if [ -x "$assets/deniald" ] && [ -r "$firmware_profile" ]; then
     connector_dir=${selected_connector%/*}
     connector_id=${connector_dir##*/}
     output=${connector_id#*-}
     native_mode=$(head -n 1 "$connector_dir/modes")
     native_width=${native_mode%x*}
     native_height=${native_mode#*x}
-    awk -v mode_width="$native_width" -v mode_height="$native_height" \
-        -f "$assets/panel-profile.awk" /etc/miniapp/resources/cfg.json >"$state/panel-profile"
-    IFS=, read -r panel_x panel_y panel_width panel_height panel_rotation <"$state/panel-profile"
-    export DENIAL_OUTPUT_VIEWPORT=$output,$panel_x,$panel_y,$panel_width,$panel_height
-    export DENIAL_TOUCH_CALIBRATION=$(sed -n '2p' "$state/panel-profile")
-    # Firmware screen dimensions already describe logical display pixels.
-    printf 'transform=%s,%s\nscale=%s,1\n' "$output" "$panel_rotation" "$output" >"$state/panel-output.conf"
-    echo "DENIAL_PANEL viewport=$DENIAL_OUTPUT_VIEWPORT rotation=$panel_rotation"
+    if awk -v mode_width="$native_width" -v mode_height="$native_height" \
+        -f "$assets/panel-profile.awk" "$firmware_profile" >"$state/panel-profile"; then
+        IFS=, read -r panel_x panel_y panel_width panel_height panel_rotation <"$state/panel-profile"
+        export DENIAL_OUTPUT_VIEWPORT=$output,$panel_x,$panel_y,$panel_width,$panel_height
+        DENIAL_TOUCH_CALIBRATION=${DENIAL_TOUCH_CALIBRATION:-$(sed -n '2p' "$state/panel-profile")}
+        printf 'transform=%s,%s\nscale=%s,%s\n' "$output" "$panel_rotation" "$output" \
+            "${DENIAL_PANEL_SCALE:-1}" >"$state/panel-output.conf"
+        output_config=$state/panel-output.conf
+        echo "DENIAL_PANEL mode=$native_mode viewport=$DENIAL_OUTPUT_VIEWPORT rotation=$panel_rotation"
+    else
+        echo "DENIAL_PANEL using the full DRM mode $native_mode"
+    fi
 fi
 
 export HOME=$state
@@ -102,6 +106,7 @@ export XDG_CACHE_HOME=$state/cache
 export XDG_DATA_HOME=$state/data
 export XDG_RUNTIME_DIR=$state/run
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
 if [ ! -e "$XDG_DATA_HOME/fonts" ]; then
     ln -s "$runtime/share/fonts" "$XDG_DATA_HOME/fonts"
 fi
@@ -138,7 +143,11 @@ WPE_FORCE_FULL_REPAINT_OVERRIDE_SET=0
 . "$DIR/runtime/gpu-runtime.sh"
 gpu_runtime_init
 . "$assets/touch-runtime.sh"
+. "$assets/desktop-runtime.sh"
+. "$assets/audio-runtime.sh"
 cleanup_session() {
+    stop_audio
+    stop_session_bus
     cleanup_gpu_modules
     cleanup_touch
 }
@@ -151,6 +160,7 @@ if ! probe_gpu; then
     exit 1
 fi
 setup_touch
+setup_desktop_apps
 unset LD_LIBRARY_PATH LD_PRELOAD LIBGL_DRIVERS_PATH __EGL_VENDOR_LIBRARY_FILENAMES LIBGL_ALWAYS_SOFTWARE
 library_path=$assets/mali:$MALI_LIB:$library_path
 preload=$assets/mali/libEGL.so.1:$GPU_SHIM:$DIR/flutter/lib/libmali_egl_getdisplay_compat.so
@@ -178,9 +188,11 @@ if [ -z "${DENIAL_OUTPUT_VIEWPORT:-}" ]; then
     fi
 fi
 set --
-if [ -n "${DENIAL_OUTPUT_VIEWPORT:-}" ]; then
-    set -- --output-config "$state/panel-output.conf"
+if [ -n "${output_config:-}" ]; then
+    set -- --output-config "$output_config"
 fi
+start_session_bus
+start_audio
 "$loader" --inhibit-cache --preload "$preload" --library-path "$library_path" \
     "$denial" --device "$card" --wayland --no-xwayland --no-polkit-agent \
     --flutter-bundle "$bundle" "$@"

@@ -31,9 +31,10 @@ a, b, c, d, e, f = map(float, matrix.split())
 for x, y, expected_x, expected_y in [(113, 0, 0, 0), (379, 960, 1, 1)]:
     assert math.isclose(a * x / 480 + b * y / 960 + c, expected_x, abs_tol=1e-8)
     assert math.isclose(d * x / 480 + e * y / 960 + f, expected_y, abs_tol=1e-8)
-for text in [profile(width=0), profile(yoffset=400), profile(direction=13),
-             profile(tp_direction=0), profile(tp_xoffset=-1), '{}\n']:
+for text in [profile(width=0), profile(yoffset=400), profile(direction=13), '{}\n']:
     assert run(text).returncode != 0, text
+for text in [profile(tp_direction=0), profile(tp_xoffset=-1)]:
+    assert run(text).stdout.splitlines() == [rectangle]
 assert run(profile(width=480, height=960, xoffset=0, yoffset=0,
                    direction=0, tp_direction=0, tp_xoffset=0)).stdout.splitlines()[0] == '0,0,480,960,0'
 print('Validated visible viewport, touch endpoints and invalid firmware profiles')

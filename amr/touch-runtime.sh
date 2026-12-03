@@ -3,10 +3,16 @@
 setup_touch() {
     touch_owned=0
     touch_metadata=
-    touch_device=$(readlink -f /dev/input/by-path/hyn_ts)
+    touch_path=${DENIAL_TOUCH_DEVICE:-$(sed -n 's/^[[:space:]]*"tp"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$firmware_profile" 2>/dev/null || :)}
+    export LIBINPUT_QUIRKS_DIR=$system/usr/share/libinput
+    [ -n "$touch_path" ] || return 0
+    touch_device=$(readlink -f "$touch_path") || return 0
     touch_event=${touch_device##*/}
     touch_sysfs=/sys/class/input/$touch_event/uevent
-    test -c "$touch_device" && test -r "$touch_sysfs"
+    if [ ! -c "$touch_device" ] || [ ! -r "$touch_sysfs" ]; then
+        echo "DENIAL_TOUCH unavailable device=$touch_path"
+        return 0
+    fi
     touch_major=$(sed -n 's/^MAJOR=//p' "$touch_sysfs")
     touch_minor=$(sed -n 's/^MINOR=//p' "$touch_sysfs")
     test -n "$touch_major" && test -n "$touch_minor"
@@ -22,7 +28,6 @@ setup_touch() {
         mv "$touch_tmp" "$touch_metadata"
         touch_owned=1
     fi
-    export LIBINPUT_QUIRKS_DIR=$system/usr/share/libinput
     echo "DENIAL_TOUCH_READY device=$touch_device owned=$touch_owned"
 }
 

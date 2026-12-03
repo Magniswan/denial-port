@@ -1,0 +1,64 @@
+#!/bin/sh
+
+setup_desktop_apps() {
+    desktop=$state/desktop-apps
+    if [ ! -f "$desktop/desktop-runtime-version" ]; then
+        echo 'DENIAL_APPS desktop add-on is unavailable'
+        return 0
+    fi
+    export DENIAL_PORT_DESKTOP=$desktop DENIAL_PORT_RUNTIME=$runtime
+    bin=$XDG_RUNTIME_DIR/denial-bin
+    mkdir -p "$bin"
+    for name in denial-settings localsend_app kruftle; do
+        ln -sf "$assets/desktop-app.sh" "$bin/$name"
+    done
+    chmod 700 "$assets/desktop-app.sh"
+    export PATH=$bin:$PATH
+    export DENIAL_SETTINGS_BINARY=$bin/denial-settings
+    export XDG_DATA_DIRS=$desktop/usr/share:$runtime/denial/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
+    mkdir -p "$XDG_DATA_HOME/applications"
+    sed "s|^Exec=.*|Exec=$bin/denial-settings|" \
+        "$runtime/denial/usr/share/applications/org.denialwm.Settings.desktop" \
+        >"$XDG_DATA_HOME/applications/org.denialwm.Settings.desktop"
+    sed "s|^Exec=.*|Exec=$bin/denial-settings --welcome|" \
+        "$runtime/denial/usr/share/applications/org.denialwm.Welcome.desktop" \
+        >"$XDG_DATA_HOME/applications/org.denialwm.Welcome.desktop"
+    for entry in localsend_app:localsend_app kruftle:com.dizitart.kruftle; do
+        name=${entry%:*}
+        id=${entry#*:}
+        sed -e "s|^Exec=.*|Exec=$bin/$name|" -e "s|^TryExec=.*|TryExec=$bin/$name|" \
+            "$desktop/usr/share/applications/$id.desktop" >"$XDG_DATA_HOME/applications/$id.desktop"
+    done
+    lib=$desktop/usr/lib/aarch64-linux-gnu
+    sed "s|\(\"library_path\"[[:space:]]*:[[:space:]]*\).*|\1\"$lib/libvulkan_lvp.so\",|" \
+        "$desktop/usr/share/vulkan/icd.d/lvp_icd.aarch64.json" >"$XDG_RUNTIME_DIR/denial-lavapipe.json"
+    printf '{"file_format_version":"1.0.0","ICD":{"library_path":"%s/libEGL_mesa.so.0"}}\n' "$lib" \
+        >"$XDG_RUNTIME_DIR/denial-mesa-egl.json"
+    if [ -r "$desktop/pixbuf-loaders.cache" ]; then
+        sed "s|/usr/lib/aarch64-linux-gnu/gdk-pixbuf|$lib/gdk-pixbuf|g" "$desktop/pixbuf-loaders.cache" \
+            >"$XDG_RUNTIME_DIR/denial-pixbuf-loaders.cache"
+    fi
+}
+
+start_session_bus() {
+    bus_pid=
+    [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] || return 0
+    command -v dbus-daemon >/dev/null || return 0
+    bus_socket=$XDG_RUNTIME_DIR/denial-bus-$$
+    dbus-daemon --session --nofork --address "unix:path=$bus_socket" &
+    bus_pid=$!
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        if [ -S "$bus_socket" ]; then
+            export DBUS_SESSION_BUS_ADDRESS=unix:path=$bus_socket
+            return 0
+        fi
+        sleep 0.1
+    done
+}
+
+stop_session_bus() {
+    if [ -n "${bus_pid:-}" ]; then
+        kill "$bus_pid" 2>/dev/null || :
+        wait "$bus_pid" 2>/dev/null || :
+    fi
+}
