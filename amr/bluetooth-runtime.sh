@@ -16,7 +16,7 @@ prepare_bluetooth() {
     [ -n "${bt_object:-}" ] || return 0
     bt_power=$(dbus-send --system --reply-timeout=1500 --print-reply --dest=org.bluez "$bt_object" \
         org.freedesktop.DBus.Properties.Get string:org.bluez.Adapter1 string:Powered 2>/dev/null |
-        awk '/boolean/ {print $NF; exit}')
+        awk '/boolean/ {print $NF; exit}' || :)
     [ "$bt_power" = false ] || return 0
     for rfkill in /sys/class/rfkill/rfkill*; do
         [ -r "$rfkill/name" ] && [ "$(cat "$rfkill/name")" = bt_default ] || continue

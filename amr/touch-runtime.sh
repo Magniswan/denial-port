@@ -15,7 +15,9 @@ setup_touch() {
     fi
     touch_major=$(sed -n 's/^MAJOR=//p' "$touch_sysfs")
     touch_minor=$(sed -n 's/^MINOR=//p' "$touch_sysfs")
-    test -n "$touch_major" && test -n "$touch_minor"
+    if [ -z "$touch_major" ] || [ -z "$touch_minor" ]; then
+        return 0
+    fi
     touch_metadata=/run/udev/data/c$touch_major:$touch_minor
     mkdir -p /run/udev/data
     if [ ! -e "$touch_metadata" ]; then
