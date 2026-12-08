@@ -1,0 +1,41 @@
+--- a/lib/danmaku_screen.dart
++++ b/lib/danmaku_screen.dart
+@@ -32,6 +32,11 @@
+ 
+ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
+     with SingleTickerProviderStateMixin {
++  // The pen registers its bundled CJK font as Roboto. A standalone TextPainter
++  // cannot inherit the Material font and the firmware has no system fallback.
++  static const _penFont = bool.fromEnvironment('PILIPLUS_PEN') ? 'Roboto' : null;
++  String? _trackFont = _penFont;
++
+   /// 视图宽度
+   double _viewWidth = 0;
+   double _viewHeight = 0;
+@@ -114,7 +119,17 @@
+   @override
+   void didChangeDependencies() {
+     super.didChangeDependencies();
+-    DmUtils.fontFamily = DefaultTextStyle.of(context).style.fontFamily;
++    final family = DefaultTextStyle.of(context).style.fontFamily ?? _penFont;
++    if (_penFont != null && _trackFont != family) {
++      _trackFont = family;
++      _danmakuHeight = _textPainter.height;
++      if (!_danmakuHeight.isFinite || _danmakuHeight <= 0) {
++        _trackFont = _penFont;
++        _danmakuHeight = _textPainter.height;
++      }
++      if (_viewHeight > 0) _calcTracks();
++    }
++    DmUtils.fontFamily = _penFont == null ? family : _trackFont;
+ 
+     final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
+     DmUtils.devicePixelRatio = devicePixelRatio;
+@@ -153,6 +168,7 @@
+         text: TextSpan(
+           text: '弹幕',
+           style: TextStyle(
++            fontFamily: _trackFont,
+             fontSize: _option.fontSize,
+             height: _option.lineHeight,
+           ),

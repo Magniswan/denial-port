@@ -1,0 +1,1147 @@
+diff --git a/app/lib/theme.dart b/app/lib/theme.dart
+index e6a5cb4..582703f 100644
+--- a/app/lib/theme.dart
++++ b/app/lib/theme.dart
+@@ -1,5 +1,7 @@
+ import 'package:flutter/material.dart';
+ 
++const isPen = bool.fromEnvironment('YETEASE_PEN');
++
+ /// 设计规范：颜色、圆角、字号集中在这里，页面里不写魔法数。
+ class Tokens {
+   static const accent = Color(0xFFFC3D49);
+@@ -22,7 +24,7 @@ class Tokens {
+   static const radiusL = 14.0;
+ 
+   /// 页面内容左右留白
+-  static const pageGutter = 36.0;
++  static const pageGutter = isPen ? 12.0 : 36.0;
+ 
+   static const sidebarWidth = 240.0;
+   static const sidebarMinWidth = 200.0;
+diff --git a/app/lib/ui/now_playing.dart b/app/lib/ui/now_playing.dart
+index b992b1f..f87f1e4 100644
+--- a/app/lib/ui/now_playing.dart
++++ b/app/lib/ui/now_playing.dart
+@@ -27,14 +27,14 @@ class NowPlaying extends StatelessWidget {
+     return ValueListenableBuilder(
+       valueListenable: app.current,
+       builder: (context, song, _) => _Backdrop(
+-        url: song?.coverUrl,
++        url: const bool.fromEnvironment('YETEASE_PEN') ? null : song?.coverUrl,
+         // 背景铺满全屏，内容避开状态栏和手势条
+         child: SafeArea(
+           child: Column(
+             children: [
+               WindowDragArea(
+                 child: SizedBox(
+-                  height: 72,
++                  height: isPen ? 48 : 72,
+                   child: Row(
+                     children: [
+                       const SizedBox(width: 24),
+@@ -59,6 +59,22 @@ class NowPlaying extends StatelessWidget {
+                       )
+                     : LayoutBuilder(
+                         builder: (context, c) {
++                          if (isPen && c.maxWidth > c.maxHeight && c.maxHeight < 300) {
++                            return Padding(
++                              padding: const EdgeInsets.symmetric(horizontal: 16),
++                              child: Row(
++                                children: [
++                                  Cover(url: song.coverUrl, size: math.min(100, c.maxHeight)),
++                                  const SizedBox(width: 16),
++                                  Expanded(
++                                    child: SingleChildScrollView(child: _SongInfo(song: song)),
++                                  ),
++                                  const SizedBox(width: 16),
++                                  Expanded(child: _LyricsOrSimilar(song: song)),
++                                ],
++                              ),
++                            );
++                          }
+                           final wide = c.maxWidth > 900;
+                           final disc = math
+                               .min(c.maxHeight * 0.78, wide ? c.maxWidth * 0.36 : c.maxWidth * 0.7)
+@@ -69,10 +85,15 @@ class NowPlaying extends StatelessWidget {
+                                 Expanded(
+                                   flex: 5,
+                                   child: Center(
+-                                    child: Vinyl(song: song, size: disc * 0.8),
++                                    child: const bool.fromEnvironment('YETEASE_PEN')
++                                        ? Cover(url: song.coverUrl, size: disc * 0.8)
++                                        : Vinyl(song: song, size: disc * 0.8),
+                                   ),
+                                 ),
+-                                _SongInfo(song: song),
++                                Padding(
++                                  padding: const EdgeInsets.symmetric(horizontal: 12),
++                                  child: _SongInfo(song: song),
++                                ),
+                                 Expanded(flex: 4, child: _LyricsOrSimilar(song: song)),
+                               ],
+                             );
+@@ -276,7 +297,9 @@ class _VinylState extends State<Vinyl> with SingleTickerProviderStateMixin {
+   }
+ 
+   // 播放页收起时停掉动画，不白耗 GPU
+-  void _sync() => AppState.I.isPlaying && AppState.I.nowPlayingOpen.value ? _spin.repeat() : _spin.stop();
++  void _sync() => !const bool.fromEnvironment('YETEASE_PEN') && AppState.I.isPlaying && AppState.I.nowPlayingOpen.value
++      ? _spin.repeat()
++      : _spin.stop();
+ 
+   @override
+   void dispose() {
+diff --git a/app/lib/ui/pages/album_page.dart b/app/lib/ui/pages/album_page.dart
+index 16f3b39..d2b5525 100644
+--- a/app/lib/ui/pages/album_page.dart
++++ b/app/lib/ui/pages/album_page.dart
+@@ -45,83 +45,67 @@ class _AlbumPageState extends State<AlbumPage> {
+             SliverPadding(
+               padding: const EdgeInsets.fromLTRB(Tokens.pageGutter, 8, Tokens.pageGutter, 16),
+               sliver: SliverToBoxAdapter(
+-                child: Row(
+-                  crossAxisAlignment: CrossAxisAlignment.start,
+-                  children: [
+-                    // 专辑封面右侧露出一截唱片，和官方专辑页的样式一致
+-                    SizedBox(
+-                      width: 208,
+-                      height: 176,
+-                      child: Stack(
+-                        children: [
+-                          Positioned(
+-                            left: 44,
+-                            top: 8,
+-                            child: ClipOval(child: Container(width: 160, height: 160, color: const Color(0xFF1B1B1D))),
+-                          ),
+-                          Cover(url: a.coverUrl, size: 176, radius: Tokens.radiusL),
+-                        ],
+-                      ),
+-                    ),
+-                    const SizedBox(width: 24),
+-                    Expanded(
+-                      child: SizedBox(
+-                        height: 176,
+-                        child: Column(
+-                          crossAxisAlignment: CrossAxisAlignment.start,
++                child: MusicDetailHeader(
++                  artwork: (size) =>
++                      // 专辑封面右侧露出一截唱片，和官方专辑页的样式一致
++                      SizedBox(
++                        width: size * 1.18,
++                        height: size,
++                        child: Stack(
+                           children: [
+-                            const Tag('专辑'),
+-                            const SizedBox(height: 6),
+-                            Text(
+-                              a.name,
+-                              maxLines: 2,
+-                              overflow: TextOverflow.ellipsis,
+-                              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
+-                            ),
+-                            const SizedBox(height: 8),
+-                            Wrap(
+-                              spacing: 16,
+-                              children: [
+-                                LinkText(
+-                                  '歌手：${a.artistName}',
+-                                  onTap: a.artistId > 0 ? () => openArtist(a.artistId) : null,
+-                                ),
+-                                if (date != null)
+-                                  Text(
+-                                    '发行：${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
+-                                    style: TextStyle(color: p.textSecondary, fontSize: 13),
+-                                  ),
+-                                if (a.company != null)
+-                                  Text('${a.company}', style: TextStyle(color: p.textTertiary, fontSize: 13)),
+-                              ],
+-                            ),
+-                            const Spacer(),
+-                            Row(
+-                              children: [
+-                                PillButton(
+-                                  label: '播放全部',
+-                                  icon: Icons.play_arrow_rounded,
+-                                  primary: true,
+-                                  onTap: d.songs.isEmpty ? null : () => AppState.I.playSongs(d.songs, 0),
+-                                ),
+-                                const SizedBox(width: 10),
+-                                PillButton(
+-                                  label: '下载',
+-                                  icon: Icons.download_outlined,
+-                                  onTap: d.songs.isEmpty ? null : () => downloadSongs(d.songs),
+-                                ),
+-                                const SizedBox(width: 10),
+-                                SubscribeButton(
+-                                  initial: AppState.I.account.value == null
+-                                      ? Future.value(false)
+-                                      : lib.albumSubscribed(id: a.id),
+-                                  onChange: (on) => lib.setAlbumSubscribed(id: a.id, enable: on),
+-                                ),
+-                              ],
++                            Positioned(
++                              left: size * 0.25,
++                              top: size * 0.045,
++                              child: ClipOval(
++                                child: Container(width: size * 0.9, height: size * 0.9, color: const Color(0xFF1B1B1D)),
++                              ),
+                             ),
++                            Cover(url: a.coverUrl, size: size, radius: Tokens.radiusL),
+                           ],
+                         ),
+                       ),
++                  info: Column(
++                    crossAxisAlignment: CrossAxisAlignment.start,
++                    children: [
++                      const Tag('专辑'),
++                      const SizedBox(height: 6),
++                      Text(
++                        a.name,
++                        maxLines: 2,
++                        overflow: TextOverflow.ellipsis,
++                        style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
++                      ),
++                      const SizedBox(height: 8),
++                      Wrap(
++                        spacing: 16,
++                        children: [
++                          LinkText('歌手：${a.artistName}', onTap: a.artistId > 0 ? () => openArtist(a.artistId) : null),
++                          if (date != null)
++                            Text(
++                              '发行：${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
++                              style: TextStyle(color: p.textSecondary, fontSize: 13),
++                            ),
++                          if (a.company != null)
++                            Text('${a.company}', style: TextStyle(color: p.textTertiary, fontSize: 13)),
++                        ],
++                      ),
++                    ],
++                  ),
++                  actions: [
++                    PillButton(
++                      label: '播放全部',
++                      icon: Icons.play_arrow_rounded,
++                      primary: true,
++                      onTap: d.songs.isEmpty ? null : () => AppState.I.playSongs(d.songs, 0),
++                    ),
++                    PillButton(
++                      label: '下载',
++                      icon: Icons.download_outlined,
++                      onTap: d.songs.isEmpty ? null : () => downloadSongs(d.songs),
++                    ),
++                    SubscribeButton(
++                      initial: AppState.I.account.value == null ? Future.value(false) : lib.albumSubscribed(id: a.id),
++                      onChange: (on) => lib.setAlbumSubscribed(id: a.id, enable: on),
+                     ),
+                   ],
+                 ),
+@@ -213,56 +197,44 @@ class _ArtistPageState extends State<ArtistPage> {
+               SliverPadding(
+                 padding: const EdgeInsets.fromLTRB(Tokens.pageGutter, 8, Tokens.pageGutter, 16),
+                 sliver: SliverToBoxAdapter(
+-                  child: Row(
+-                    crossAxisAlignment: CrossAxisAlignment.start,
+-                    children: [
+-                      Cover(url: a.coverUrl, size: 176, radius: Tokens.radiusL, icon: Icons.person_rounded),
+-                      const SizedBox(width: 24),
+-                      Expanded(
+-                        child: ConstrainedBox(
+-                          constraints: const BoxConstraints(minHeight: 176),
+-                          child: Column(
+-                            crossAxisAlignment: CrossAxisAlignment.start,
+-                            children: [
+-                              const Tag('歌手'),
+-                              const SizedBox(height: 6),
+-                              Text(a.name, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
+-                              if (a.alias.isNotEmpty)
+-                                Text(a.alias.join(' / '), style: TextStyle(color: p.textTertiary, fontSize: 13)),
+-                              const SizedBox(height: 8),
+-                              Text(
+-                                '单曲 ${a.songCount}  ·  专辑 ${a.albumCount}',
+-                                style: TextStyle(color: p.textSecondary, fontSize: 13),
+-                              ),
+-                              if (a.brief != null) ...[
+-                                const SizedBox(height: 6),
+-                                Text(
+-                                  a.brief!,
+-                                  maxLines: 2,
+-                                  overflow: TextOverflow.ellipsis,
+-                                  style: TextStyle(color: p.textTertiary, fontSize: 13, height: 1.5),
+-                                ),
+-                              ],
+-                              const SizedBox(height: 14),
+-                              Row(
+-                                children: [
+-                                  PillButton(
+-                                    label: '播放热门歌曲',
+-                                    icon: Icons.play_arrow_rounded,
+-                                    primary: true,
+-                                    onTap: d.hotSongs.isEmpty ? null : () => AppState.I.playSongs(d.hotSongs, 0),
+-                                  ),
+-                                  const SizedBox(width: 10),
+-                                  SubscribeButton(
+-                                    initial: Future.value(a.followed),
+-                                    labels: const ('关注', '已关注'),
+-                                    onChange: (on) => lib.setArtistFollowed(id: a.id, enable: on),
+-                                  ),
+-                                ],
+-                              ),
+-                            ],
+-                          ),
++                  child: MusicDetailHeader(
++                    artwork: (size) =>
++                        Cover(url: a.coverUrl, size: size, radius: Tokens.radiusL, icon: Icons.person_rounded),
++                    info: Column(
++                      crossAxisAlignment: CrossAxisAlignment.start,
++                      children: [
++                        const Tag('歌手'),
++                        const SizedBox(height: 6),
++                        Text(a.name, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
++                        if (a.alias.isNotEmpty)
++                          Text(a.alias.join(' / '), style: TextStyle(color: p.textTertiary, fontSize: 13)),
++                        const SizedBox(height: 8),
++                        Text(
++                          '单曲 ${a.songCount}  ·  专辑 ${a.albumCount}',
++                          style: TextStyle(color: p.textSecondary, fontSize: 13),
+                         ),
++                        if (a.brief != null) ...[
++                          const SizedBox(height: 6),
++                          Text(
++                            a.brief!,
++                            maxLines: 2,
++                            overflow: TextOverflow.ellipsis,
++                            style: TextStyle(color: p.textTertiary, fontSize: 13, height: 1.5),
++                          ),
++                        ],
++                      ],
++                    ),
++                    actions: [
++                      PillButton(
++                        label: '播放热门歌曲',
++                        icon: Icons.play_arrow_rounded,
++                        primary: true,
++                        onTap: d.hotSongs.isEmpty ? null : () => AppState.I.playSongs(d.hotSongs, 0),
++                      ),
++                      SubscribeButton(
++                        initial: Future.value(a.followed),
++                        labels: const ('关注', '已关注'),
++                        onChange: (on) => lib.setArtistFollowed(id: a.id, enable: on),
+                       ),
+                     ],
+                   ),
+@@ -317,7 +289,7 @@ class AlbumGrid extends StatelessWidget {
+         maxCrossAxisExtent: 180,
+         mainAxisSpacing: 18,
+         crossAxisSpacing: 20,
+-        childAspectRatio: 0.72,
++        childAspectRatio: isPen ? 0.60 : 0.72,
+       ),
+       delegate: SliverChildBuilderDelegate((context, i) {
+         final a = albums[i];
+diff --git a/app/lib/ui/pages/home_page.dart b/app/lib/ui/pages/home_page.dart
+index 7d8b52d..a6fadfc 100644
+--- a/app/lib/ui/pages/home_page.dart
++++ b/app/lib/ui/pages/home_page.dart
+@@ -45,7 +45,7 @@ class _FeaturedState extends State<_Featured> {
+                 maxCrossAxisExtent: 190,
+                 mainAxisSpacing: 20,
+                 crossAxisSpacing: 20,
+-                childAspectRatio: 0.74,
++                childAspectRatio: isPen ? 0.65 : 0.74,
+               ),
+               delegate: SliverChildBuilderDelegate(
+                 (context, i) => PlaylistCard(item: list[i]),
+@@ -94,8 +94,8 @@ class _DailyCard extends StatelessWidget {
+           child: Row(
+             children: [
+               Container(
+-                width: 68,
+-                height: 68,
++                width: isPen ? 48 : 68,
++                height: isPen ? 48 : 68,
+                 alignment: Alignment.center,
+                 decoration: BoxDecoration(
+                   color: Colors.white.withValues(alpha: 0.18),
+@@ -106,7 +106,7 @@ class _DailyCard extends StatelessWidget {
+                   style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.w700),
+                 ),
+               ),
+-              const SizedBox(width: 24),
++              const SizedBox(width: isPen ? 12 : 24),
+               const Expanded(
+                 child: Column(
+                   mainAxisAlignment: MainAxisAlignment.center,
+@@ -341,7 +341,7 @@ class _PlaylistSquareState extends State<_PlaylistSquare> {
+                 maxCrossAxisExtent: 190,
+                 mainAxisSpacing: 20,
+                 crossAxisSpacing: 20,
+-                childAspectRatio: 0.74,
++                childAspectRatio: isPen ? 0.65 : 0.74,
+               ),
+               delegate: SliverChildBuilderDelegate(
+                 (context, i) => PlaylistCard(item: _lists[i]),
+diff --git a/app/lib/ui/pages/playlist_page.dart b/app/lib/ui/pages/playlist_page.dart
+index 90c2f70..b9f9121 100644
+--- a/app/lib/ui/pages/playlist_page.dart
++++ b/app/lib/ui/pages/playlist_page.dart
+@@ -100,116 +100,83 @@ class _Header extends StatelessWidget {
+     final p = context.palette;
+     final s = d.summary;
+     final liked = s.specialType == 5;
+-    return LayoutBuilder(
+-      builder: (context, c) {
+-        final coverSize = c.maxWidth > 700 ? 176.0 : 128.0;
+-        return Column(
+-          crossAxisAlignment: CrossAxisAlignment.start,
+-          children: [
+-            Row(
+-              crossAxisAlignment: CrossAxisAlignment.start,
+-              children: [
+-                liked
+-                    ? Container(
+-                        width: coverSize,
+-                        height: coverSize,
+-                        decoration: BoxDecoration(
+-                          borderRadius: BorderRadius.circular(Tokens.radiusL),
+-                          gradient: const LinearGradient(
+-                            colors: [Color(0xFFFF6B7A), Tokens.accent],
+-                            begin: Alignment.topLeft,
+-                            end: Alignment.bottomRight,
+-                          ),
+-                        ),
+-                        child: Icon(Icons.favorite_rounded, color: Colors.white, size: coverSize * 0.42),
+-                      )
+-                    : Cover(url: s.coverUrl, size: coverSize, radius: Tokens.radiusL),
+-                const SizedBox(width: 28),
+-                Expanded(
+-                  child: SizedBox(
+-                    height: coverSize,
+-                    child: Column(
+-                      crossAxisAlignment: CrossAxisAlignment.start,
+-                      children: [
+-                        const SizedBox(height: 6),
+-                        Text(
+-                          s.name,
+-                          maxLines: 2,
+-                          overflow: TextOverflow.ellipsis,
+-                          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600, height: 1.25),
+-                        ),
+-                        const SizedBox(height: 10),
+-                        Text(
+-                          [
+-                            if (s.creatorName != null) s.creatorName!,
+-                            if (s.trackCount > 0) '${d.tracks.length} 首',
+-                            if (s.playCount > 0) '播放 ${formatCount(s.playCount)}',
+-                          ].join('  ·  '),
+-                          style: TextStyle(color: p.textSecondary, fontSize: 13),
+-                        ),
+-                        if (d.description != null && d.description!.trim().isNotEmpty) ...[
+-                          const SizedBox(height: 8),
+-                          Text(
+-                            d.description!.trim(),
+-                            maxLines: 2,
+-                            overflow: TextOverflow.ellipsis,
+-                            style: TextStyle(color: p.textTertiary, fontSize: 13, height: 1.5),
+-                          ),
+-                        ],
+-                        const Spacer(),
+-                        Row(
+-                          children: [
+-                            PillButton(
+-                              label: '播放全部',
+-                              icon: Icons.play_arrow_rounded,
+-                              primary: true,
+-                              onTap: d.tracks.isEmpty ? null : () => AppState.I.playSongs(d.tracks, 0),
+-                            ),
+-                            const SizedBox(width: 12),
+-                            PillButton(
+-                              label: '随机播放',
+-                              icon: Icons.shuffle_rounded,
+-                              onTap: d.tracks.isEmpty
+-                                  ? null
+-                                  : () {
+-                                      final list = [...d.tracks]..shuffle();
+-                                      AppState.I.playSongs(list, 0);
+-                                    },
+-                            ),
+-                            const SizedBox(width: 10),
+-                            PillButton(
+-                              label: '下载全部',
+-                              icon: Icons.download_outlined,
+-                              onTap: d.tracks.isEmpty ? null : () => downloadSongs(d.tracks),
+-                            ),
+-                            // 别人的歌单才显示收藏（自己创建的、每日推荐不显示）
+-                            if (s.id > 0 && s.creatorId != AppState.I.account.value?.userId) ...[
+-                              const SizedBox(width: 10),
+-                              SubscribeButton(
+-                                initial: Future.value(s.subscribed),
+-                                onChange: (on) => lib.setPlaylistSubscribed(id: s.id, enable: on),
+-                                confirmOff: '网易云要求人机验证，第三方客户端无法重新收藏歌单。取消后如需恢复，只能在手机 App 中重新收藏。',
+-                              ),
+-                            ],
+-                            const SizedBox(width: 12),
+-                            // 空间不够时搜索框先缩短，不挤出按钮
+-                            Expanded(
+-                              child: Align(
+-                                alignment: Alignment.centerRight,
+-                                child: _FilterField(onChanged: onFilter),
+-                              ),
+-                            ),
+-                          ],
+-                        ),
+-                      ],
+-                    ),
+-                  ),
++    return MusicDetailHeader(
++      artwork: (coverSize) => liked
++          ? Container(
++              width: coverSize,
++              height: coverSize,
++              decoration: BoxDecoration(
++                borderRadius: BorderRadius.circular(Tokens.radiusL),
++                gradient: const LinearGradient(
++                  colors: [Color(0xFFFF6B7A), Tokens.accent],
++                  begin: Alignment.topLeft,
++                  end: Alignment.bottomRight,
+                 ),
+-              ],
++              ),
++              child: Icon(Icons.favorite_rounded, color: Colors.white, size: coverSize * 0.42),
++            )
++          : Cover(url: s.coverUrl, size: coverSize, radius: Tokens.radiusL),
++      info: Column(
++        crossAxisAlignment: CrossAxisAlignment.start,
++        children: [
++          Text(
++            s.name,
++            maxLines: 2,
++            overflow: TextOverflow.ellipsis,
++            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600, height: 1.25),
++          ),
++          const SizedBox(height: 10),
++          Text(
++            [
++              if (s.creatorName != null) s.creatorName!,
++              if (s.trackCount > 0) '${d.tracks.length} 首',
++              if (s.playCount > 0) '播放 ${formatCount(s.playCount)}',
++            ].join('  ·  '),
++            style: TextStyle(color: p.textSecondary, fontSize: 13),
++          ),
++          if (d.description != null && d.description!.trim().isNotEmpty) ...[
++            const SizedBox(height: 8),
++            Text(
++              d.description!.trim(),
++              maxLines: 2,
++              overflow: TextOverflow.ellipsis,
++              style: TextStyle(color: p.textTertiary, fontSize: 13, height: 1.5),
+             ),
+           ],
+-        );
+-      },
++        ],
++      ),
++      actions: [
++        PillButton(
++          label: '播放全部',
++          icon: Icons.play_arrow_rounded,
++          primary: true,
++          onTap: d.tracks.isEmpty ? null : () => AppState.I.playSongs(d.tracks, 0),
++        ),
++        PillButton(
++          label: '随机播放',
++          icon: Icons.shuffle_rounded,
++          onTap: d.tracks.isEmpty
++              ? null
++              : () {
++                  final list = [...d.tracks]..shuffle();
++                  AppState.I.playSongs(list, 0);
++                },
++        ),
++        PillButton(
++          label: '下载全部',
++          icon: Icons.download_outlined,
++          onTap: d.tracks.isEmpty ? null : () => downloadSongs(d.tracks),
++        ),
++        // 别人的歌单才显示收藏（自己创建的、每日推荐不显示）
++        if (s.id > 0 && s.creatorId != AppState.I.account.value?.userId) ...[
++          SubscribeButton(
++            initial: Future.value(s.subscribed),
++            onChange: (on) => lib.setPlaylistSubscribed(id: s.id, enable: on),
++            confirmOff: '网易云要求人机验证，第三方客户端无法重新收藏歌单。取消后如需恢复，只能在手机 App 中重新收藏。',
++          ),
++        ],
++        _FilterField(onChanged: onFilter),
++      ],
+     );
+   }
+ }
+diff --git a/app/lib/ui/pages/search_page.dart b/app/lib/ui/pages/search_page.dart
+index 29c42fd..e456d28 100644
+--- a/app/lib/ui/pages/search_page.dart
++++ b/app/lib/ui/pages/search_page.dart
+@@ -44,6 +44,8 @@ class _SearchPageState extends State<SearchPage> {
+                 ),
+               ],
+             ),
++            maxLines: 1,
++            overflow: TextOverflow.ellipsis,
+           ),
+         ),
+         Padding(
+@@ -89,7 +91,7 @@ class _SearchPageState extends State<SearchPage> {
+                         maxCrossAxisExtent: 190,
+                         mainAxisSpacing: 20,
+                         crossAxisSpacing: 20,
+-                        childAspectRatio: 0.74,
++                        childAspectRatio: isPen ? 0.65 : 0.74,
+                       ),
+                       delegate: SliverChildBuilderDelegate(
+                         (context, i) => PlaylistCard(item: items[i]),
+@@ -236,8 +238,9 @@ class _PagedState<T> extends State<_Paged<T>> {
+             sliver: SliverToBoxAdapter(
+               child: Row(
+                 children: [
+-                  Text('找到 $_total 个结果', style: TextStyle(color: p.textTertiary, fontSize: 13)),
+-                  const Spacer(),
++                  Expanded(
++                    child: Text('找到 $_total 个结果', style: TextStyle(color: p.textTertiary, fontSize: 13)),
++                  ),
+                   if (widget.header != null) widget.header!(_items),
+                 ],
+               ),
+diff --git a/app/lib/ui/player_bar.dart b/app/lib/ui/player_bar.dart
+index 3f8c4e8..f7a66cf 100644
+--- a/app/lib/ui/player_bar.dart
++++ b/app/lib/ui/player_bar.dart
+@@ -29,8 +29,9 @@ class PlayerBar extends StatelessWidget {
+     final fg2 = dark ? Colors.white60 : p.textSecondary;
+     // 安卓全屏绘制时播放条贴着屏幕底边：底色铺到手势条下面，按钮抬到手势条上方
+     final inset = MediaQuery.paddingOf(context);
++    final stacked = isPen && MediaQuery.sizeOf(context).width - inset.horizontal < 400;
+     return Container(
+-      height: Tokens.playerBarHeight + 4 + inset.bottom,
++      height: (stacked ? 100.0 : Tokens.playerBarHeight + 4) + inset.bottom,
+       padding: EdgeInsets.only(left: inset.left, right: inset.right, bottom: inset.bottom),
+       color: dark ? Colors.transparent : p.surface,
+       child: Column(
+@@ -39,6 +40,36 @@ class PlayerBar extends StatelessWidget {
+           Expanded(
+             child: LayoutBuilder(
+               builder: (context, c) {
++                if (stacked) {
++                  return Column(
++                    crossAxisAlignment: CrossAxisAlignment.stretch,
++                    children: [
++                      Expanded(
++                        child: ValueListenableBuilder(
++                          valueListenable: app.current,
++                          builder: (context, song, _) => TextButton(
++                            onPressed: song == null ? null : () => app.nowPlayingOpen.value = !dark,
++                            child: Text(
++                              song?.name ?? '未在播放',
++                              maxLines: 1,
++                              overflow: TextOverflow.ellipsis,
++                              style: TextStyle(color: fg),
++                            ),
++                          ),
++                        ),
++                      ),
++                      Row(
++                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
++                        children: [
++                          IconBtn(Icons.skip_previous_rounded, box: 44, color: fg, tooltip: '上一首', onTap: pb.previous),
++                          _PlayButton(dark: dark),
++                          IconBtn(Icons.skip_next_rounded, box: 44, color: fg, tooltip: '下一首', onTap: pb.next),
++                          IconBtn(Icons.queue_music_rounded, box: 44, color: fg2, tooltip: '播放列表', onTap: onQueue),
++                        ],
++                      ),
++                    ],
++                  );
++                }
+                 final narrow = c.maxWidth < 760;
+                 return Row(
+                   children: [
+@@ -318,7 +349,7 @@ class _MiniDiscState extends State<MiniDisc> with SingleTickerProviderStateMixin
+     _sync();
+   }
+ 
+-  void _sync() => AppState.I.isPlaying ? _spin.repeat() : _spin.stop();
++  void _sync() => AppState.I.isPlaying && !const bool.fromEnvironment('YETEASE_PEN') ? _spin.repeat() : _spin.stop();
+ 
+   @override
+   void dispose() {
+@@ -556,8 +587,8 @@ class _PlayButton extends StatelessWidget {
+           duration: const Duration(milliseconds: 150),
+           curve: Tokens.easeInOut,
+           child: Container(
+-            width: 42,
+-            height: 42,
++            width: isPen ? 44 : 42,
++            height: isPen ? 44 : 42,
+             decoration: BoxDecoration(
+               color: dark ? Colors.white.withValues(alpha: h ? 0.22 : 0.14) : null,
+               gradient: dark ? null : Tokens.accentGradient,
+@@ -638,7 +669,7 @@ class _ProgressLineState extends State<ProgressLine> {
+               setState(() => _drag = null);
+             },
+             child: SizedBox(
+-              height: 4,
++              height: isPen ? 12 : 4,
+               child: OverflowBox(
+                 maxHeight: 12,
+                 alignment: Alignment.topCenter,
+diff --git a/app/lib/ui/queue_panel.dart b/app/lib/ui/queue_panel.dart
+index 62462c3..1be4ae1 100644
+--- a/app/lib/ui/queue_panel.dart
++++ b/app/lib/ui/queue_panel.dart
+@@ -48,11 +48,11 @@ class QueuePanel extends StatelessWidget {
+                           itemBuilder: (context, i) {
+                             final s = q[i];
+                             final playing = i == cur;
++                            final touch = isPen || Theme.of(context).platform == TargetPlatform.android;
++                            void play() => pb.playIndex(index: i);
+                             return Hover(
+-                              onDoubleTap: () => pb.playIndex(index: i),
+-                              onTap: Theme.of(context).platform == TargetPlatform.android
+-                                  ? () => pb.playIndex(index: i)
+-                                  : null,
++                              onDoubleTap: touch ? null : play,
++                              onTap: touch ? play : null,
+                               builder: (_, h) => Container(
+                                 padding: const EdgeInsets.symmetric(horizontal: 14),
+                                 decoration: BoxDecoration(
+diff --git a/app/lib/ui/shell.dart b/app/lib/ui/shell.dart
+index 15074fa..457fa6d 100644
+--- a/app/lib/ui/shell.dart
++++ b/app/lib/ui/shell.dart
+@@ -18,8 +18,8 @@ import 'queue_panel.dart';
+ import 'sidebar.dart';
+ import 'widgets.dart';
+ 
+-bool get isDesktop => !const bool.fromEnvironment('YETEASE_PEN') &&
+-    (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
++bool get isDesktop =>
++    !const bool.fromEnvironment('YETEASE_PEN') && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+ 
+ class Shell extends StatefulWidget {
+   const Shell({super.key});
+@@ -91,7 +91,7 @@ class _ShellState extends State<Shell> with WindowListener {
+     final p = context.palette;
+     return LayoutBuilder(
+       builder: (context, c) {
+-        final compact = c.maxWidth < 760;
++        final compact = c.maxWidth < 760 || (isPen && c.maxHeight < 400);
+         // 窗口变窄时把侧栏收回来，给内容留至少 480 的逻辑宽度
+         final maxSidebarWidth = (c.maxWidth - 480).clamp(Tokens.sidebarMinWidth, Tokens.sidebarMaxWidth).toDouble();
+         final sidebarWidth = _sidebarWidth.clamp(Tokens.sidebarMinWidth, maxSidebarWidth).toDouble();
+@@ -343,7 +343,7 @@ class _TopBarState extends State<TopBar> {
+     final compact = width < 360;
+     return DragArea(
+       child: SizedBox(
+-        height: Tokens.topBarHeight + 8,
++        height: isPen ? 52 : Tokens.topBarHeight + 8,
+         child: Row(
+           children: [
+             SizedBox(width: compact ? 4 : 20),
+@@ -384,7 +384,7 @@ class _TopBarState extends State<TopBar> {
+                         style: TextStyle(fontSize: 14, color: p.textPrimary),
+                         cursorColor: p.textPrimary,
+                         decoration: InputDecoration(
+-                          hintText: '搜索音乐、歌手、歌单',
++                          hintText: compact ? '搜索音乐' : '搜索音乐、歌手、歌单',
+                           hintStyle: TextStyle(color: p.textPrimary.withValues(alpha: 0.4), fontSize: 14),
+                           prefixIcon: Padding(
+                             padding: const EdgeInsets.only(left: 16, right: 8),
+@@ -431,7 +431,8 @@ class _TopBarState extends State<TopBar> {
+               ),
+             ),
+             const SizedBox(width: 12),
+-            if (!compact) IconBtn(Icons.settings_outlined, tooltip: '设置', onTap: () => Nav.root('settings', const SettingsPage())),
++            if (!compact)
++              IconBtn(Icons.settings_outlined, tooltip: '设置', onTap: () => Nav.root('settings', const SettingsPage())),
+             if (isDesktop) ...[
+               Container(width: 1, height: 18, margin: const EdgeInsets.symmetric(horizontal: 10), color: p.divider),
+               const WindowButtons(),
+diff --git a/app/lib/ui/song_list.dart b/app/lib/ui/song_list.dart
+index 778fe2a..b2bc267 100644
+--- a/app/lib/ui/song_list.dart
++++ b/app/lib/ui/song_list.dart
+@@ -26,6 +26,7 @@ class SongListHeader extends StatelessWidget {
+         border: Border(bottom: BorderSide(color: p.divider)),
+       ),
+       child: _Columns(
++        isHeader: true,
+         index: Text('#', style: style, textAlign: TextAlign.center),
+         title: Text('标题', style: style),
+         album: Text('专辑', style: style),
+@@ -39,6 +40,7 @@ class SongListHeader extends StatelessWidget {
+ /// 列宽在这里统一定义，表头与行保持对齐；窄屏时隐藏专辑列
+ class _Columns extends StatelessWidget {
+   const _Columns({
++    this.isHeader = false,
+     required this.index,
+     required this.title,
+     required this.album,
+@@ -47,12 +49,25 @@ class _Columns extends StatelessWidget {
+   });
+ 
+   final Widget index, title, album, like, duration;
++  final bool isHeader;
+ 
+   @override
+   Widget build(BuildContext context) {
+     return LayoutBuilder(
+       builder: (context, c) {
+         final wide = c.maxWidth > 640;
++        if (c.maxWidth < 360) {
++          return Row(
++            children: [
++              Expanded(child: title),
++              const SizedBox(width: 4),
++              SizedBox(
++                width: 58,
++                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [if (!isHeader) like, duration]),
++              ),
++            ],
++          );
++        }
+         return Row(
+           children: [
+             SizedBox(width: 52, child: index),
+@@ -105,7 +120,7 @@ class SongRow extends StatelessWidget {
+     final p = context.palette;
+     final app = AppState.I;
+     // 触屏设备单击即播放，桌面端双击播放
+-    final touch = Theme.of(context).platform == TargetPlatform.android;
++    final touch = isPen || Theme.of(context).platform == TargetPlatform.android;
+     return ValueListenableBuilder(
+       valueListenable: app.current,
+       builder: (context, cur, _) {
+@@ -140,8 +155,8 @@ class SongRow extends StatelessWidget {
+                 ),
+                 title: Row(
+                   children: [
+-                    Cover(url: song.coverUrl, size: 48, radius: Tokens.radiusM),
+-                    const SizedBox(width: 10),
++                    Cover(url: song.coverUrl, size: isPen ? 40 : 48, radius: Tokens.radiusM),
++                    const SizedBox(width: 8),
+                     Expanded(
+                       child: Column(
+                         mainAxisAlignment: MainAxisAlignment.center,
+@@ -192,6 +207,8 @@ class SongRow extends StatelessWidget {
+                 like: Center(child: LikeButton(song: song)),
+                 duration: Text(
+                   lastText ?? formatMs(song.durationMs),
++                  maxLines: 1,
++                  overflow: TextOverflow.ellipsis,
+                   style: TextStyle(color: p.textTertiary, fontSize: 13),
+                 ),
+               ),
+@@ -248,7 +265,7 @@ class _PlayingBarsState extends State<_PlayingBars> with SingleTickerProviderSta
+     _sync();
+   }
+ 
+-  void _sync() => AppState.I.isPlaying ? _c.repeat() : _c.stop();
++  void _sync() => AppState.I.isPlaying && !const bool.fromEnvironment('YETEASE_PEN') ? _c.repeat() : _c.stop();
+ 
+   @override
+   void dispose() {
+diff --git a/app/lib/ui/widgets.dart b/app/lib/ui/widgets.dart
+index 373d483..dff71e0 100644
+--- a/app/lib/ui/widgets.dart
++++ b/app/lib/ui/widgets.dart
+@@ -241,20 +241,22 @@ class EmptyState extends StatelessWidget {
+   Widget build(BuildContext context) {
+     final p = context.palette;
+     return Center(
+-      child: Padding(
+-        padding: const EdgeInsets.all(32),
+-        child: Column(
+-          mainAxisSize: MainAxisSize.min,
+-          children: [
+-            Icon(icon, size: 56, color: p.textTertiary.withValues(alpha: 0.6)),
+-            const SizedBox(height: 16),
+-            Text(
+-              text,
+-              textAlign: TextAlign.center,
+-              style: TextStyle(color: p.textTertiary, fontSize: 14, letterSpacing: 2),
+-            ),
+-            if (action != null) ...[const SizedBox(height: 16), action!],
+-          ],
++      child: SingleChildScrollView(
++        child: Padding(
++          padding: const EdgeInsets.all(32),
++          child: Column(
++            mainAxisSize: MainAxisSize.min,
++            children: [
++              Icon(icon, size: 56, color: p.textTertiary.withValues(alpha: 0.6)),
++              const SizedBox(height: 16),
++              Text(
++                text,
++                textAlign: TextAlign.center,
++                style: TextStyle(color: p.textTertiary, fontSize: 14, letterSpacing: 2),
++              ),
++              if (action != null) ...[const SizedBox(height: 16), action!],
++            ],
++          ),
+         ),
+       ),
+     );
+@@ -272,40 +274,107 @@ class UnderlineTabs extends StatelessWidget {
+   @override
+   Widget build(BuildContext context) {
+     final p = context.palette;
+-    return Row(
+-      children: [
+-        for (var i = 0; i < tabs.length; i++)
+-          Padding(
+-            padding: const EdgeInsets.only(right: 36),
+-            child: Hover(
+-              onTap: () => onChanged(i),
+-              builder: (_, h) => Column(
+-                mainAxisSize: MainAxisSize.min,
+-                children: [
+-                  Text(
+-                    tabs[i],
+-                    style: TextStyle(
+-                      fontSize: i == index ? 20 : 18,
+-                      fontWeight: i == index ? FontWeight.w600 : FontWeight.w400,
+-                      color: i == index ? p.textPrimary : (h ? p.textPrimary : p.textSecondary),
+-                    ),
+-                  ),
+-                  const SizedBox(height: 6),
+-                  AnimatedContainer(
+-                    duration: const Duration(milliseconds: 300),
+-                    curve: Tokens.easeInOut,
+-                    width: i == index ? 16 : 0,
+-                    height: 3,
+-                    decoration: BoxDecoration(
+-                      gradient: Tokens.accentGradient,
+-                      borderRadius: BorderRadius.circular(1.5),
+-                    ),
++    final compact = isPen || MediaQuery.sizeOf(context).width < 400;
++    return SingleChildScrollView(
++      scrollDirection: Axis.horizontal,
++      child: Row(
++        children: [
++          for (var i = 0; i < tabs.length; i++)
++            Padding(
++              padding: EdgeInsets.only(
++                right: i == tabs.length - 1
++                    ? 0
++                    : compact
++                    ? 12
++                    : 36,
++              ),
++              child: Hover(
++                onTap: () => onChanged(i),
++                builder: (_, h) => ConstrainedBox(
++                  constraints: BoxConstraints(minWidth: compact ? 44 : 0, minHeight: compact ? 44 : 0),
++                  child: Column(
++                    mainAxisAlignment: MainAxisAlignment.center,
++                    mainAxisSize: MainAxisSize.min,
++                    children: [
++                      Text(
++                        tabs[i],
++                        style: TextStyle(
++                          fontSize: compact ? 16 : (i == index ? 20 : 18),
++                          fontWeight: i == index ? FontWeight.w600 : FontWeight.w400,
++                          color: i == index ? p.textPrimary : (h ? p.textPrimary : p.textSecondary),
++                        ),
++                      ),
++                      const SizedBox(height: 6),
++                      AnimatedContainer(
++                        duration: const Duration(milliseconds: 300),
++                        curve: Tokens.easeInOut,
++                        width: i == index ? 16 : 0,
++                        height: 3,
++                        decoration: BoxDecoration(
++                          gradient: Tokens.accentGradient,
++                          borderRadius: BorderRadius.circular(1.5),
++                        ),
++                      ),
++                    ],
+                   ),
++                ),
++              ),
++            ),
++        ],
++      ),
++    );
++  }
++}
++
++/// 歌单、专辑和歌手页共用的封面、简介与操作区。
++class MusicDetailHeader extends StatelessWidget {
++  const MusicDetailHeader({super.key, required this.artwork, required this.info, required this.actions});
++
++  final Widget Function(double size) artwork;
++  final Widget info;
++  final List<Widget> actions;
++
++  @override
++  Widget build(BuildContext context) {
++    return LayoutBuilder(
++      builder: (context, c) {
++        final buttons = Wrap(
++          spacing: 8,
++          runSpacing: 8,
++          crossAxisAlignment: WrapCrossAlignment.center,
++          children: actions,
++        );
++        if (c.maxWidth < 520) {
++          return Column(
++            crossAxisAlignment: CrossAxisAlignment.stretch,
++            children: [
++              Row(
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  artwork(64),
++                  const SizedBox(width: 12),
++                  Expanded(child: info),
+                 ],
+               ),
++              const SizedBox(height: 12),
++              buttons,
++            ],
++          );
++        }
++        return Row(
++          crossAxisAlignment: CrossAxisAlignment.start,
++          children: [
++            artwork(c.maxWidth > 700 ? 176 : 128),
++            const SizedBox(width: 24),
++            Expanded(
++              child: Column(
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [info, const SizedBox(height: 14), buttons],
++              ),
+             ),
+-          ),
+-      ],
++          ],
++        );
++      },
+     );
+   }
+ }
+@@ -321,6 +390,21 @@ class PageHeader extends StatelessWidget {
+   @override
+   Widget build(BuildContext context) {
+     final p = context.palette;
++    if (MediaQuery.sizeOf(context).width < 400) {
++      return Padding(
++        padding: const EdgeInsets.fromLTRB(Tokens.pageGutter, 8, Tokens.pageGutter, 12),
++        child: Wrap(
++          spacing: 10,
++          runSpacing: 6,
++          crossAxisAlignment: WrapCrossAlignment.center,
++          children: [
++            Text(title, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w600)),
++            if (subtitle != null) Text(subtitle!, style: TextStyle(color: p.textSecondary, fontSize: 13)),
++            ...actions,
++          ],
++        ),
++      );
++    }
+     return Padding(
+       padding: const EdgeInsets.fromLTRB(Tokens.pageGutter, 8, Tokens.pageGutter, 16),
+       child: Row(
+diff --git a/crates/ncm-player/src/lib.rs b/crates/ncm-player/src/lib.rs
+index 6afa76f..e78aa3c 100644
+--- a/crates/ncm-player/src/lib.rs
++++ b/crates/ncm-player/src/lib.rs
+@@ -233,6 +233,7 @@ struct Engine {
+     pending: Vec<f32>,
+     pending_off: usize,
+     last_tick: Instant,
++    output_blocked_since: Option<Instant>,
+ }
+ 
+ impl Engine {
+@@ -253,6 +254,7 @@ impl Engine {
+             pending: Vec::new(),
+             pending_off: 0,
+             last_tick: Instant::now(),
++            output_blocked_since: None,
+         }
+     }
+ 
+@@ -261,6 +263,7 @@ impl Engine {
+     }
+ 
+     fn set_state(&mut self, s: PlaybackState) {
++        self.output_blocked_since = None;
+         if self.state != s {
+             self.state = s;
+             *self.status.state.lock().unwrap() = Some(s);
+@@ -391,6 +394,7 @@ impl Engine {
+ 
+     /// 清空输出缓冲与待写样本，并等回调确认，避免旧样本漏出来
+     fn flush_output(&mut self) {
++        self.output_blocked_since = None;
+         self.pending.clear();
+         self.pending_off = 0;
+         let req = self.shared.flush_req.fetch_add(1, Ordering::AcqRel) + 1;
+@@ -451,6 +455,16 @@ impl Engine {
+         }
+     }
+ 
++    fn wait_for_output(&mut self) {
++        let since = self.output_blocked_since.get_or_insert_with(Instant::now);
++        if since.elapsed() >= Duration::from_secs(5) {
++            self.output = None;
++            self.fail("音频输出无响应，请检查音频设备后重新播放".into());
++        } else {
++            std::thread::sleep(Duration::from_millis(5));
++        }
++    }
++
+     /// 解码并喂给输出；输出满了就小睡，期间仍能及时响应命令
+     fn pump(&mut self) {
+         self.tick(false);
+@@ -459,7 +473,9 @@ impl Engine {
+             let n = out.write(&self.pending[self.pending_off..]);
+             self.pending_off += n;
+             if n == 0 {
+-                std::thread::sleep(Duration::from_millis(5));
++                self.wait_for_output();
++            } else {
++                self.output_blocked_since = None;
+             }
+             return;
+         }
+@@ -475,7 +491,7 @@ impl Engine {
+                 self.set_state(PlaybackState::Stopped);
+                 self.emit(PlayerEvent::Ended);
+             } else {
+-                std::thread::sleep(Duration::from_millis(10));
++                self.wait_for_output();
+             }
+             return;
+         }
+diff --git a/crates/ncm-player/src/output.rs b/crates/ncm-player/src/output.rs
+index b7cb4fd..c9905a7 100644
+--- a/crates/ncm-player/src/output.rs
++++ b/crates/ncm-player/src/output.rs
+@@ -41,9 +41,16 @@ pub struct Output {
+ impl Output {
+     pub fn open(sample_rate: u32, channels: u16, shared: Arc<Shared>) -> Result<Self, Error> {
+         let host = cpal::default_host();
+-        let device = host
+-            .default_output_device()
+-            .ok_or_else(|| Error::Output("no output device".into()))?;
++        let device =
++            if cfg!(target_os = "linux") && std::env::var_os("DENIAL_PORT_DESKTOP").is_some() {
++                // The pen's ALSA default opens the firmware speaker directly. Pulse owns
++                // that device and routes desktop streams to the selected speaker or headset.
++                host.device_by_id(&cpal::DeviceId::new(host.id(), "pulse"))
++                    .ok_or_else(|| Error::Output("找不到桌面的 PulseAudio 输出".into()))?
++            } else {
++                host.default_output_device()
++                    .ok_or_else(|| Error::Output("no output device".into()))?
++            };
+         let config = cpal::StreamConfig {
+             channels,
+             sample_rate,

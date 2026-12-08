@@ -1,0 +1,12 @@
+{
+  "profile": "rk3562-orange-v10",
+  "launcherAbi": "falcon-aarch64-glibc",
+  "arch": "aarch64",
+  "kernel": "5.10.160",
+  "compatible": "rockchip,rk3562-orange-v10",
+  "protocol": 1,
+  "version": "0.1.37",
+  "baseParts": ["shared", "runtime", "desktop", "gpu-orange", "program"],
+  "deviceParts": ["program", "gpu-orange", "rk3562-codecs"],
+  "apps": ["localsend", "piliplus", "yeteasemusic", "fluffychat"]
+}

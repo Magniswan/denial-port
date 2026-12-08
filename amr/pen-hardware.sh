@@ -17,7 +17,7 @@ packaged() {
 }
 
 dialog() {
-    packaged yad --center --width=390 --height=180 "$@"
+    packaged yad --center --width=248 --height=180 "$@"
 }
 
 message() {
@@ -197,12 +197,44 @@ camera() {
     fi
 }
 
+session_password() {
+    status=$(printf '%s\n' status | "$DENIAL_COMPOSITOR_BINARY" --pen-session-password) || {
+        printf '%s\n' '暂时无法读取锁屏状态。' | message 锁屏密码
+        return
+    }
+    old=
+    if [ "$status" = configured ]; then
+        action=$(printf '%s\n' 修改密码 移除密码 | dialog --title='锁屏密码' --list --column='操作' --separator='') || return 0
+        old=$(dialog --title='锁屏密码' --entry --entry-label='当前密码' --hide-text) || return 0
+        if [ "$action" = 移除密码 ]; then
+            if printf '%s\n' clear "$old" | "$DENIAL_COMPOSITOR_BINARY" --pen-session-password; then
+                result='已移除锁屏密码。'
+            else
+                result='未移除。请检查当前密码，并先在设置中移除 PIN。'
+            fi
+            unset old
+            printf '%s\n' "$result" | message 锁屏密码
+            return
+        fi
+    fi
+    new=$(dialog --title='设置锁屏密码' --entry --entry-label='新密码（6 到 128 个字符）' --hide-text) || { unset old; return 0; }
+    confirm=$(dialog --title='确认锁屏密码' --entry --entry-label='再输入一次新密码' --hide-text) || { unset old new; return 0; }
+    if printf '%s\n' set "$old" "$new" "$confirm" | "$DENIAL_COMPOSITOR_BINARY" --pen-session-password; then
+        result='已保存，下次锁屏或进入 Denial 时生效。'
+    else
+        result='密码未更改。请检查原密码、长度和两次输入。'
+    fi
+    unset old new confirm
+    printf '%s\n' "$result" | message 锁屏密码
+}
+
 while :; do
     choice=0
-    dialog --title='设备工具' --form --button='Wi-Fi:2' --button='相机:3' --button='关闭:0' || choice=$?
+    choice=$(printf '%s\n' Wi-Fi 相机 锁屏密码 | dialog --title='设备工具' --list --column='功能' --separator='' --button='打开:0' --button='关闭:1') || exit 0
     case "$choice" in
-        2) wifi ;;
-        3) camera ;;
+        Wi-Fi) wifi ;;
+        相机) camera ;;
+        锁屏密码) session_password ;;
         *) exit 0 ;;
     esac
 done

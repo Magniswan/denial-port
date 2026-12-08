@@ -1,0 +1,8 @@
+--- a/app/linux/my_application.cc
++++ b/app/linux/my_application.cc
+@@ -302,2 +302,5 @@
+   g_autoptr(FlDartProject) project = fl_dart_project_new();
++  if (g_getenv("DENIAL_PORT_DESKTOP") != nullptr) {
++    fl_dart_project_set_enable_impeller(project, FALSE);
++  }
+   fl_dart_project_set_dart_entrypoint_arguments(project, self->dart_entrypoint_arguments);

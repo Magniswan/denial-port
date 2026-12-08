@@ -28,7 +28,13 @@ END {
         y = screen["yoffset"]
     } else exit 4
     if (width <= 0 || height <= 0 || x + width > mode_width || y + height > mode_height) exit 5
-    printf "%d,%d,%d,%d,%d\n", x, y, width, height, rotation
+    # Firmware rotation describes the panel geometry. Desktop orientation is
+    # independent: changing it must not move the crop or touch calibration.
+    output_rotation = rotation
+    if (orientation == "portrait") output_rotation = width <= height ? 0 : 90
+    else if (orientation == "landscape") output_rotation = width <= height ? 270 : 0
+    else if (orientation != "" && orientation != "firmware") exit 6
+    printf "%d,%d,%d,%d,%d\n", x, y, width, height, output_rotation
     if (("tp_direction" in screen) && rotation == screen["tp_direction"] &&
         ("tp_xoffset" in screen) && ("tp_yoffset" in screen))
         printf "%.10f 0 %.10f 0 %.10f %.10f\n", mode_width / width,

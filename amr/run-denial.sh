@@ -6,24 +6,11 @@ umask 077
 assets=$1
 state=$2
 mode=$3
-runtime=$state/denial-0.6.9
+runtime=$assets/runtime
 
 test "$(uname -m)" = aarch64 || { echo 'Denial 需要 ARM64'; exit 1; }
 
-# The AMR contains the runtime as one archive to retain Debian symlinks and modes.
-if [ ! -x "$runtime/tools/engine-check" ]; then
-    stage=$(mktemp -d "$state/install.XXXXXX")
-    cleanup() { rm -rf -- "$stage"; }
-    trap cleanup EXIT
-    trap 'exit 143' TERM
-    trap 'exit 130' INT
-    gzip -dc "$assets/denial-runtime.tar.gz" | tar -xf - -C "$stage"
-    test -x "$stage/runtime/tools/engine-check"
-    test -x "$stage/runtime/denial/usr/bin/deniald"
-    mv "$stage/runtime" "$runtime"
-    cleanup
-    trap - EXIT TERM INT
-fi
+test -x "$runtime/tools/engine-check" || { echo '请先完成独立目录安装'; exit 1; }
 
 system=$runtime/system
 libs=$system/usr/lib/aarch64-linux-gnu
@@ -53,7 +40,7 @@ fi
 if [ -r "$state/hardware.conf" ]; then
     while IFS='=' read -r key value || [ -n "$key" ]; do
         case "$key" in
-            DENIAL_FIRMWARE_PROFILE|DENIAL_DRM_CONNECTOR|DENIAL_TOUCH_DEVICE|DENIAL_TOUCH_CALIBRATION|DENIAL_PANEL_SCALE|DENIAL_ALSA_PLAYBACK_PCM|DENIAL_GPU_RUNTIME_DIR|DENIAL_HOME_DEVICE|DENIAL_POWER_DEVICE|DENIAL_BACKLIGHT|DENIAL_SETTINGS_MALI_DIR|DENIAL_PERSIST_DIR|DENIAL_WIFI_INTERFACE|DENIAL_WPA_CONTROL_DIR|DENIAL_TOP_DASHBOARD|DENIAL_USE_STOCK_SHELL)
+            DENIAL_FIRMWARE_PROFILE|DENIAL_DRM_CONNECTOR|DENIAL_TOUCH_DEVICE|DENIAL_TOUCH_CALIBRATION|DENIAL_PANEL_SCALE|DENIAL_PANEL_ORIENTATION|DENIAL_ALSA_PLAYBACK_PCM|DENIAL_GPU_RUNTIME_DIR|DENIAL_HOME_DEVICE|DENIAL_POWER_DEVICE|DENIAL_BACKLIGHT|DENIAL_SETTINGS_MALI_DIR|DENIAL_PERSIST_DIR|DENIAL_WIFI_INTERFACE|DENIAL_WPA_CONTROL_DIR|DENIAL_TOP_DASHBOARD|DENIAL_USE_STOCK_SHELL|DENIAL_SENSOR_AXIS_DATA|DENIAL_SENSOR_AXES|DENIAL_ON_DEMAND_KEYBOARD)
                 export "$key=$value"
                 ;;
         esac
@@ -90,6 +77,12 @@ if [ "$mode" = desktop ]; then
 fi
 test "$mode" = session
 test -n "$DENIAL_SESSION_READY" && test -n "$DENIAL_SESSION_RELEASED"
+if [ "${DENIAL_PRIVATE_FONT_MOUNTS:-0}" = 1 ]; then
+    sh "$assets/session-fonts.sh" "$runtime/share/fonts" || echo 'DENIAL_FONTS standard font directory unavailable' >&2
+fi
+if [ -r "$runtime/share/fonts/NotoColorEmoji.ttf" ]; then
+    export DENIAL_EMOJI_FONT=$runtime/share/fonts/NotoColorEmoji.ttf
+fi
 
 firmware_profile=${DENIAL_FIRMWARE_PROFILE:-/etc/miniapp/resources/cfg.json}
 connector_dir=${selected_connector%/*}
@@ -101,14 +94,17 @@ native_height=${native_mode#*x}
 # The controller mode provides timing. A panel profile describes the visible area.
 if [ -x "$assets/deniald" ] && [ -r "$firmware_profile" ]; then
     if awk -v mode_width="$native_width" -v mode_height="$native_height" \
+        -v orientation="${DENIAL_PANEL_ORIENTATION:-portrait}" \
         -f "$assets/panel-profile.awk" "$firmware_profile" >"$state/panel-profile"; then
         IFS=, read -r panel_x panel_y panel_width panel_height panel_rotation <"$state/panel-profile"
         export DENIAL_OUTPUT_VIEWPORT=$output,$panel_x,$panel_y,$panel_width,$panel_height
         DENIAL_TOUCH_CALIBRATION=${DENIAL_TOUCH_CALIBRATION:-$(sed -n '2p' "$state/panel-profile")}
-        printf 'transform=%s,%s\nscale=%s,%s\n' "$output" "$panel_rotation" "$output" \
+        panel_transform=$panel_rotation
+        [ "$panel_rotation" != 0 ] || panel_transform=normal
+        printf 'transform=%s,%s\nscale=%s,%s\n' "$output" "$panel_transform" "$output" \
             "${DENIAL_PANEL_SCALE:-1}" >"$state/panel-output.conf"
         output_config=$state/panel-output.conf
-        echo "DENIAL_PANEL mode=$native_mode viewport=$DENIAL_OUTPUT_VIEWPORT rotation=$panel_rotation"
+        echo "DENIAL_PANEL mode=$native_mode viewport=$DENIAL_OUTPUT_VIEWPORT rotation=$panel_rotation orientation=${DENIAL_PANEL_ORIENTATION:-portrait}"
     else
         echo "DENIAL_PANEL using the full DRM mode $native_mode"
     fi
@@ -145,7 +141,24 @@ echo "DENIAL_STORAGE config=$XDG_CONFIG_HOME data=$XDG_DATA_HOME"
 if [ "${DENIAL_USE_STOCK_SHELL:-0}" != 1 ] && [ -s "$assets/denial-shell-aot.so" ]; then
     patched=$XDG_RUNTIME_DIR/denial-pen-shell
     mkdir -p "$patched/lib"
-    ln -sfn "$bundle/data" "$patched/data"
+    if [ -s "$assets/shell-fonts/MaterialIcons-Regular.otf" ]; then
+        # Keep shared runtime assets intact; only this shell's icon font is
+        # expanded to contain the new keyboard controls.
+        [ ! -L "$patched/data" ] || rm -f "$patched/data"
+        mkdir -p "$patched/data/flutter_assets/fonts"
+        for entry in "$bundle/data"/*; do
+            [ "${entry##*/}" = flutter_assets ] || ln -sfn "$entry" "$patched/data/${entry##*/}"
+        done
+        for entry in "$bundle/data/flutter_assets"/*; do
+            [ "${entry##*/}" = fonts ] || ln -sfn "$entry" "$patched/data/flutter_assets/${entry##*/}"
+        done
+        for entry in "$bundle/data/flutter_assets/fonts"/*; do
+            ln -sfn "$entry" "$patched/data/flutter_assets/fonts/${entry##*/}"
+        done
+        ln -sfn "$assets/shell-fonts/MaterialIcons-Regular.otf" "$patched/data/flutter_assets/fonts/MaterialIcons-Regular.otf"
+    else
+        ln -sfn "$bundle/data" "$patched/data"
+    fi
     ln -sf "$bundle/lib/libflutter_engine.so" "$patched/lib/libflutter_engine.so"
     ln -sf "$assets/denial-shell-aot.so" "$patched/lib/libapp.so"
     bundle=$patched
@@ -168,11 +181,9 @@ export LIBSEAT_BACKEND=${LIBSEAT_BACKEND:-builtin}
 export SEATD_VTBOUND=0
 unset DISPLAY WAYLAND_DISPLAY
 
-# Use a verified, local GPU runtime from the device state or the Flutter demo.
-# The GPU libraries and kernel modules are supplied separately.
+# Online releases carry a profile-matched driver. Older directory installs retain their local GPU runtime.
 DIR=
-for installed in "${DENIAL_GPU_RUNTIME_DIR:-$state/gpu-runtime}" \
-    /userdisk/secondary/miniapp/data/mini_app/pkg/8001779591038450/[ab]/assets/wpe-runtime; do
+for installed in "${DENIAL_GPU_RUNTIME_DIR:-$assets/gpu-runtime}" "$state/gpu-runtime"; do
     [ -r "$installed/runtime/gpu-runtime.sh" ] || continue
     if (cd "$installed" && sha256sum -c "$assets/flutter-gpu.sha256" >/dev/null 2>&1); then
         DIR=$installed
@@ -180,7 +191,7 @@ for installed in "${DENIAL_GPU_RUNTIME_DIR:-$state/gpu-runtime}" \
     fi
 done
 if [ -z "$DIR" ]; then
-    echo '缺少已验证的 Flutter Mali 运行时，请先安装对应的 Flutter AMR'
+    echo 'Mali 驱动校验失败，请在 Denial 启动器中选择「下载 / 更新」'
     exit 1
 fi
 VAR_DIR=$state
@@ -194,7 +205,15 @@ gpu_runtime_init
 . "$assets/desktop-runtime.sh"
 . "$assets/audio-runtime.sh"
 . "$assets/bluetooth-runtime.sh"
+cpu_policy=/sys/devices/system/cpu/cpufreq/policy0
+restore_performance=0
 cleanup_session() {
+    if [ "$restore_performance" = 1 ] && [ "$(cat "$cpu_policy/scaling_governor")" = ondemand ]; then
+        echo performance >"$cpu_policy/scaling_governor" || :
+    fi
+    if [ -n "${sensor_report_original:-}" ]; then
+        printf '%s\n' "$sensor_report_original" >/sys/kernel/gsensor/report_active || :
+    fi
     stop_audio
     restore_bluetooth
     stop_session_bus
@@ -210,10 +229,13 @@ if ! probe_gpu; then
     exit 1
 fi
 setup_touch
+export DENIAL_MOBILE_DEFAULT_FULLSCREEN=${DENIAL_MOBILE_DEFAULT_FULLSCREEN:-1}
+export DENIAL_RESIZE_ON_SCREEN_KEYBOARD=${DENIAL_RESIZE_ON_SCREEN_KEYBOARD:-1}
 if welcome_window_exceeds_output "${panel_width:-$native_width}" "${panel_height:-$native_height}" \
     "${panel_rotation:-0}" "${DENIAL_PANEL_SCALE:-1}"; then
     export DENIAL_DEFER_WELCOME=1
     export DENIAL_FIT_INITIAL_WINDOWS=1
+    export DENIAL_ON_DEMAND_KEYBOARD=${DENIAL_ON_DEMAND_KEYBOARD:-1}
     DENIAL_TOP_DASHBOARD=${DENIAL_TOP_DASHBOARD:-1}
 fi
 if [ "${DENIAL_TOP_DASHBOARD:-0}" = 1 ]; then
@@ -253,8 +275,35 @@ if [ -n "${output_config:-}" ]; then
     set -- --output-config "$output_config"
 fi
 start_session_bus
+if [ -x "$assets/services/upower-service.sh" ]; then
+    export DENIAL_UPOWER_STATE="$persist/services/upower-state"
+    "$assets/services/upower-service.sh" start || echo 'UPower 电池服务启动失败，请检查服务日志'
+elif [ -x "$persist/services/upower-service.sh" ]; then
+    "$persist/services/upower-service.sh" start || echo 'UPower 电池服务启动失败，请检查服务日志'
+fi
 prepare_bluetooth
 start_audio
+if grep -q 'rockchip,rk3562-orange-v10' /proc/device-tree/compatible &&
+    [ -w "$cpu_policy/scaling_governor" ] &&
+    [ "$(cat "$cpu_policy/scaling_governor")" = performance ] &&
+    grep -qw ondemand "$cpu_policy/scaling_available_governors"; then
+    if echo ondemand >"$cpu_policy/scaling_governor"; then
+        restore_performance=1
+    fi
+fi
+# This optional Buildroot ABI was verified on Orange. Other profiles continue
+# to use the normal system sensor service. Preserve the firmware's report state.
+if [ -z "${DENIAL_SENSOR_AXIS_DATA:-}" ] && [ -r /sys/kernel/gsensor/axis_data ] &&
+    [ -w /sys/kernel/gsensor/report_active ]; then
+    sensor_report_original=$(cat /sys/kernel/gsensor/report_active)
+    case "$sensor_report_original" in
+        0|1)
+            printf '1\n' >/sys/kernel/gsensor/report_active
+            export DENIAL_SENSOR_AXIS_DATA=/sys/kernel/gsensor/axis_data
+            ;;
+        *) sensor_report_original= ;;
+    esac
+fi
 "$loader" --inhibit-cache --preload "$preload" --library-path "$library_path" \
     "$denial" --device "$card" --wayland --no-xwayland --no-polkit-agent \
     --flutter-bundle "$bundle" "$@"

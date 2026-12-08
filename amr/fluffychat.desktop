@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=FluffyChat
+Exec=denial-app-fluffychat
+TryExec=denial-app-fluffychat
+Icon=fluffychat
+StartupWMClass=chat.fluffy.fluffychat
+Categories=Network;InstantMessaging;

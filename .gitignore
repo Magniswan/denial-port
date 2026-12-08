@@ -1,2 +1,7 @@
 /build/
 /dist/
+/chat-server/
+/docs/launcher-preview.png
+/amr/launcher-icons/*.png
+/amr/launcher-icons/*.jpg
+__pycache__/

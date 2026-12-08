@@ -3,7 +3,10 @@
 // restores the original guardian even if this supervisor is killed.
 #include "session_policy.h"
 #include <sys/file.h>
+#include <sched.h>
+#include <sys/mount.h>
 #include <sys/ioctl.h>
+#include <sys/inotify.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
@@ -116,6 +119,31 @@ void screen_restore(const std::string& backlight, int brightness) {
   write_file(backlight + "/bl_power", "0\n");
   write_file(backlight + "/brightness", std::to_string(brightness) + "\n");
 }
+constexpr char kTouchSuspend[] = "/sys/kernel/touchscreen/tp_suspend";
+void resume_touch_if_awake(const std::string& backlight) {
+  if (access("/dev/input/by-path/hyn_ts", F_OK) ||
+      read_file(kTouchSuspend) != "1\n" ||
+      read_file("/tmp/.screen_state") != "screen_on=1\n" ||
+      read_file("/sys/class/drm/card0-DSI-1/dpms") != "On\n" ||
+      read_file(backlight + "/bl_power") != "0\n" ||
+      std::atoi(read_file(backlight + "/actual_brightness").c_str()) <= 0) return;
+  if (write_file(kTouchSuspend, "0\n"))
+    std::fprintf(stderr, "DENIAL_TOUCH_RESUMED\n");
+}
+bool touch_power_changed(int fd, int temp_dir_watch) {
+  alignas(inotify_event) char buffer[4096];
+  bool changed = false;
+  ssize_t size;
+  while ((size = read(fd, buffer, sizeof(buffer))) > 0) {
+    for (ssize_t i = 0; i < size;) {
+      const auto* event = reinterpret_cast<const inotify_event*>(buffer + i);
+      if (event->wd != temp_dir_watch ||
+          (event->len && !std::strcmp(event->name, ".screen_state"))) changed = true;
+      i += sizeof(*event) + event->len;
+    }
+  }
+  return changed;
+}
 int key_device(const char* path, const char* expected_name, unsigned key) {
   int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
   if (fd < 0) return -1;
@@ -164,6 +192,7 @@ void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
   }
   if (stopped(guardian)) send_signal(guardian, SIGCONT);
   screen_restore(backlight, brightness);
+  resume_touch_if_awake(backlight);
   std::fprintf(stderr, "DENIAL_SESSION_RESTORED guardian=%d\n", guardian.pid);
   close(pipe_fd);
   close(lock_fd);
@@ -244,6 +273,15 @@ int main(int argc, char** argv) {
     setpgid(0, 0);
     signal(SIGTERM, SIG_DFL);
     signal(SIGINT, SIG_DFL);
+    unsetenv("DENIAL_PRIVATE_FONT_MOUNTS");
+    if (access("/usr/share/fonts", F_OK) < 0 && errno == ENOENT) {
+      if (unshare(CLONE_NEWNS) == 0 &&
+          mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr) == 0) {
+        setenv("DENIAL_PRIVATE_FONT_MOUNTS", "1", 1);
+      } else {
+        perror("Denial private font namespace");
+      }
+    }
     execv(argv[1], argv + 1);
     _exit(127);
   }
@@ -253,6 +291,14 @@ int main(int argc, char** argv) {
   Process runner = process(runner_pid);
   if (write(recovery_pipe[1], &runner, sizeof(runner)) != sizeof(runner)) stopping = 1;
   bool active = false;
+  int touch_events = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+  int temp_dir_watch = -1;
+  if (touch_events >= 0) {
+    temp_dir_watch = inotify_add_watch(touch_events, "/tmp", IN_CLOSE_WRITE | IN_MOVED_TO);
+    inotify_add_watch(touch_events, kTouchSuspend, IN_CLOSE_WRITE);
+    inotify_add_watch(touch_events, (backlight + "/bl_power").c_str(), IN_CLOSE_WRITE);
+  }
+  long long touch_due = 0;
   long long deadline = now_ms() + 45000;
   while (!stopping && alive(runner)) {
     if (!active && access(ready.c_str(), F_OK) == 0) {
@@ -268,14 +314,32 @@ int main(int argc, char** argv) {
       }
       if (!touch_file(released)) break;
       active = true;
+      touch_due = now_ms() + 500;
       std::fprintf(stderr, "DENIAL_SESSION_ACTIVE miniapp=%d guardian=%d runner=%d\n",
                    miniapp.pid, guardian.pid, runner_pid);
     }
     if (!active && now_ms() > deadline) break;
-    struct pollfd inputs[2] = {{home, POLLIN, 0}, {power, POLLIN, 0}};
-    int count = poll(inputs, 2, 100);
+    if (active && touch_due && now_ms() >= touch_due) {
+      resume_touch_if_awake(backlight);
+      touch_due = 0;
+    }
+    // Input wakes poll immediately. Check child liveness less often after handoff.
+    int timeout = active ? 1000 : 100;
+    if (touch_due) {
+      const long long left = touch_due - now_ms();
+      if (left < timeout) timeout = left > 0 ? static_cast<int>(left) : 0;
+    }
+    struct pollfd inputs[] = {{home, POLLIN, 0}, {power, POLLIN, 0},
+                              {touch_events, POLLIN, 0}};
+    int count = poll(inputs, 3, timeout);
     if (count < 0 && errno != EINTR) break;
     for (auto& input : inputs) {
+      if (input.fd == touch_events) {
+        if ((input.revents & POLLIN) && touch_power_changed(touch_events, temp_dir_watch) && active)
+          touch_due = now_ms() + 500;
+        continue;
+      }
+      if (!input.revents) continue;
       if (input.revents & (POLLERR | POLLHUP | POLLNVAL)) stopping = 1;
       struct input_event event;
       while (read(input.fd, &event, sizeof(event)) == sizeof(event)) {
@@ -286,6 +350,7 @@ int main(int argc, char** argv) {
         } else if (active && input.fd == power && event.type == EV_KEY &&
                    event.code == KEY_POWER && (event.value == 0 || event.value == 1)) {
           const unsigned char key = static_cast<unsigned char>(event.value);
+          if (key == 0) touch_due = now_ms() + 500;
           ssize_t sent;
           do {
             sent = write(power_pipe[1], &key, sizeof(key));
@@ -296,6 +361,7 @@ int main(int argc, char** argv) {
     }
   }
   close(power_pipe[1]);
+  if (touch_events >= 0) close(touch_events);
   stop_runner(runner);
   int status = 0;
   if (runner_pid > 0) while (waitpid(runner_pid, &status, 0) < 0 && errno == EINTR) {}

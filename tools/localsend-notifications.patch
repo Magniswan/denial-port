@@ -1,0 +1,44 @@
+--- a/app/lib/provider/network/server/controller/receive_controller.dart
++++ b/app/lib/provider/network/server/controller/receive_controller.dart
+@@ -1,2 +1,4 @@
++import 'package:localsend_app/pen_notifications.dart';
++
+ import 'dart:async';
+ import 'dart:convert';
+@@ -48,4 +50,5 @@
+ /// the events handled here.
+ class ReceiveController {
++  final _notices = PenNotifications('localsend_app', 'LocalSend');
+   final ServerUtils server;
+ 
+@@ -183,4 +186,5 @@
+     }
+ 
++    _notices.post('transfer.request', '收到传输请求', server.getState().session!.senderAlias);
+     final receiveProvider = ViewProvider((ref) {
+       // No select: comparing the selected session runs the dart_mappable deep equality
+@@ -404,4 +408,5 @@
+ 
+       final hasError = statuses.any((status) => status == FileStatus.failed);
++      _notices.post('transfer.complete', hasError ? '接收有失败文件' : '接收完成', receiveState.senderAlias);
+       server.setState(
+         (oldState) => oldState?.copyWith(
+--- a/app/lib/provider/network/send_provider.dart
++++ b/app/lib/provider/network/send_provider.dart
+@@ -1,2 +1,4 @@
++import 'package:localsend_app/pen_notifications.dart';
++
+ import 'dart:async';
+ import 'package:flutter/material.dart';
+@@ -48,4 +50,5 @@
+ 
+ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
++  final _notices = PenNotifications('localsend_app', 'LocalSend');
+   SendNotifier();
+ 
+@@ -573,4 +576,5 @@
+     } else {
+       final hasError = ref.read(fileTransferProvider).getStatuses(sessionId).any((status) => status == FileStatus.failed);
++      _notices.post('transfer.complete', hasError ? '发送有失败文件' : '发送完成', sessionState.target.alias);
+       if (!hasError && sessionState.background == true) {
+         // close session because everything is fine and it is in background

@@ -25,8 +25,19 @@ static void ignore_global_removal(void *data, struct wl_registry *registry, uint
     (void)name;
 }
 
-int main(void)
+static int has_extension(const char *list, const char *name)
 {
+    size_t len = strlen(name);
+    for (const char *p = list; p && (p = strstr(p, name)); p += len)
+        if ((p == list || p[-1] == ' ') && (p[len] == ' ' || p[len] == '\0'))
+            return 1;
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    int gtk = argc == 2 && !strcmp(argv[1], "--gtk");
+    if (argc != 1 && !gtk) return 2;
     void *egl = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
     void *wayland_egl = dlopen("libwayland-egl.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!egl || !wayland_egl)
@@ -72,6 +83,15 @@ int main(void)
         get_display(0x31D8, wayland, NULL); /* EGL_PLATFORM_WAYLAND_KHR */
     if (!display || !initialize(display, NULL, NULL) || !bind_api(0x30A0)) /* EGL_OPENGL_ES_API */
         return 5;
+    unsigned (*swap_damage)(EglHandle, EglHandle, const int *, int) = NULL;
+    if (gtk) {
+        const char *(*query)(EglHandle, int) = dlsym(egl, "eglQueryString");
+        if (!query || !get_proc) return 2;
+        if (has_extension(query(display, 0x3055), "EGL_EXT_swap_buffers_with_damage")) {
+            swap_damage = (typeof(swap_damage))get_proc("eglSwapBuffersWithDamageEXT");
+            if (!swap_damage) return 13;
+        }
+    }
     const int config_attributes[] = {
         0x3033, 0x0004, /* EGL_SURFACE_TYPE, EGL_WINDOW_BIT */
         0x3040, 0x0040, /* EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT */
@@ -117,9 +137,13 @@ int main(void)
     gl_clear_color(0, 1, 0, 1);
     gl_clear(0x4000);
     gl_read_pixels(23, 19, 1, 1, 0x1908, 0x1401, pixel);
-    if (pixel[0] != 0 || pixel[1] != 255 || pixel[2] != 0 || pixel[3] != 255 ||
-        !swap_buffers(display, surface) || wl_display_roundtrip(wayland) < 0) return 12;
+    if (pixel[0] != 0 || pixel[1] != 255 || pixel[2] != 0 || pixel[3] != 255) return 12;
+    const int damage[] = {0, 0, 24, 20};
+    unsigned swapped = swap_damage ? swap_damage(display, surface, damage, 1)
+                                   : swap_buffers(display, surface);
+    if (!swapped || wl_display_roundtrip(wayland) < 0) return 12;
     puts(renderer);
-    puts("DENIAL_SETTINGS_EGL buffer-submit=ok resize=24x20");
+    printf("DENIAL_SETTINGS_EGL buffer-submit=ok resize=24x20 swap=%s\n",
+           swap_damage ? "eglSwapBuffersWithDamageEXT" : "eglSwapBuffers");
     return 0;
 }

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Denial 词典笔应用适配"
+  short_description: "为 Denial 多设备桌面移植应用并复用同一 ABI 的安装组件"
+  default_prompt: "使用 $denial-app-port 为词典笔 Denial 桌面适配应用。"

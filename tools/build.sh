@@ -37,6 +37,7 @@ while IFS="$tab" read -r name version sha file; do
 done <"$downloads/pilot-arm64/inventory.tsv"
 cp "$downloads/NotoSansCJKsc-Regular.otf" "$stage/share/fonts/"
 cp "$downloads/noto-cjk-LICENSE" "$stage/share/"
+sh "$root/tools/stage-emoji-font.sh" "$stage" "$downloads"
 cp "$root/tools/probe.sh" "$stage/tools/"
 "$compiler" -O2 -Wall -Wextra -Werror "$root/tools/engine-check.c" -ldl -o "$stage/tools/engine-check"
 

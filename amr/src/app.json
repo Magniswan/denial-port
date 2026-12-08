@@ -1,3 +1,6 @@
 {
-  "pages": { "index": "pages/index/index.js" }
+  "pages": {
+    "index": "pages/index/index.js",
+    "desktop": "pages/desktop/desktop.js"
+  }
 }

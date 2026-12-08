@@ -1,0 +1,4 @@
+Trails — Accent 9 Dark by Gixo (GixoXYZ), modified by the Denial project.
+The launcher uses a resized JPEG of the Denial wallpaper, under CC BY-SA 4.0.
+Source: https://github.com/GixoXYZ/Plasma6Wallpapers/tree/9316bf561cf211b6c0ffcf4528ffb2da393f4350
+License: https://creativecommons.org/licenses/by-sa/4.0/

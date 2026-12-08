@@ -3,6 +3,7 @@
 // CPU pixel readback. Buffer ownership returns only on wl_buffer.release.
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,6 +26,7 @@ static struct zwp_linux_dmabuf_v1 *dmabuf;
 static struct gbm_device *device;
 static Handle egl_display;
 static int drm_fd = -1;
+static int tracing(void) { return getenv("DENIAL_SETTINGS_TRACE") != NULL; }
 struct window { struct wl_surface *surface; int width, height; };
 struct frame {
     struct gbm_bo *bo;
@@ -176,6 +178,39 @@ const char *eglQueryString(Handle display, int name) {
     return query ? query(display, name) : NULL;
 }
 
+Boolean eglChooseConfig(Handle display, const int *attrs, Handle *configs, int size, int *count) {
+    unsigned (*choose)(Handle, const int *, Handle *, int, int *) = symbol("eglChooseConfig");
+    int translated[65], n = 0;
+    for (; attrs && n < 62 && attrs[n] != 0x3038; n += 2) {
+        translated[n] = attrs[n];
+        translated[n + 1] = attrs[n + 1];
+        // Native rendering is supplied by this Wayland/dmabuf bridge. The
+        // underlying GBM vendor cannot advertise that window-system service.
+        if (attrs[n] == 0x302D && attrs[n + 1] == 1) translated[n + 1] = -1;
+    }
+    translated[n] = 0x3038;
+    unsigned result = choose ? choose(display, attrs ? translated : NULL, configs, size, count) : 0;
+    if (tracing()) {
+        fprintf(stderr, "DENIAL_SETTINGS_TRACE choose=%u count=%d size=%d attrs=", result, count ? *count : -1, size);
+        for (int i = 0; attrs && i < 64 && attrs[i] != 0x3038; i += 2)
+            fprintf(stderr, "%x:%x,", attrs[i], attrs[i + 1]);
+        fputc('\n', stderr);
+    }
+    return result;
+}
+Boolean eglGetConfigAttrib(Handle display, Handle config, int attribute, int *value) {
+    unsigned (*get)(Handle, Handle, int, int *) = symbol("eglGetConfigAttrib");
+    unsigned result = get ? get(display, config, attribute, value) : 0;
+    if (result && value && attribute == 0x302D) *value = 1;
+    return result;
+}
+Handle eglCreateContext(Handle display, Handle config, Handle share, const int *attrs) {
+    Handle (*create)(Handle, Handle, Handle, const int *) = symbol("eglCreateContext");
+    Handle context = create ? create(display, config, share, attrs) : NULL;
+    if (tracing()) fprintf(stderr, "DENIAL_SETTINGS_TRACE create-context=%p\n", context);
+    return context;
+}
+
 void *wl_egl_window_create(struct wl_surface *surface, int width, int height) {
     if (!surface || width <= 0 || height <= 0) return NULL;
     struct window *window = calloc(1, sizeof(*window));
@@ -196,6 +231,7 @@ Handle eglCreateWindowSurface(Handle display, Handle config, void *native, const
     Handle (*create)(Handle, Handle, void *, const int *) = symbol("eglCreateWindowSurface");
     int (*attribute)(Handle, Handle, int, int *) = symbol("eglGetConfigAttrib");
     struct window *window = native;
+    if (tracing()) fprintf(stderr, "DENIAL_SETTINGS_TRACE create-window=%dx%d\n", window ? window->width : 0, window ? window->height : 0);
     if (!window || !create || !attribute) return NULL;
     struct surface *surface = calloc(1, sizeof(*surface));
     if (!surface) return NULL;
@@ -294,7 +330,15 @@ static Boolean resize_surface(struct surface *s) {
 Boolean eglMakeCurrent(Handle display, Handle draw, Handle read, Handle context) {
     unsigned (*make)(Handle, Handle, Handle, Handle) = symbol("eglMakeCurrent");
     if (!resize_surface(find_surface(draw)) || !resize_surface(find_surface(read))) return 0;
-    return make ? make(display, native_surface(draw), native_surface(read), context) : 0;
+    unsigned result = make ? make(display, native_surface(draw), native_surface(read), context) : 0;
+    static int reported;
+    if (tracing() && context && result && !reported++) {
+        void (*get)(unsigned, int *) = (typeof(get))extension("glGetIntegerv");
+        int vertex = -1, fragment = -1, bindings = -1, draw_buffers = -1;
+        if (get) { get(0x90D6, &vertex); get(0x90DA, &fragment); get(0x90DD, &bindings); get(0x8824, &draw_buffers); }
+        fprintf(stderr, "DENIAL_SETTINGS_TRACE vertex-ssbo=%d fragment-ssbo=%d storage-bindings=%d draw-buffers=%d\n", vertex, fragment, bindings, draw_buffers);
+    }
+    return result;
 }
 Boolean eglQuerySurface(Handle display, Handle value, int attribute, int *result) {
     unsigned (*query)(Handle, Handle, int, int *) = symbol("eglQuerySurface");
@@ -311,10 +355,7 @@ Handle eglGetCurrentSurface(int which) {
     return value;
 }
 
-Boolean eglSwapBuffers(Handle display, Handle value) {
-    unsigned (*swap)(Handle, Handle) = symbol("eglSwapBuffers");
-    struct surface *surface = find_surface(value);
-    if (!surface) return swap ? swap(display, value) : 0;
+static Boolean wait_for_buffer(struct surface *surface) {
     if (wl_display_dispatch_queue_pending(wayland, queue) < 0) return 0;
     // Bound the wait: a stopped compositor must not hang application shutdown.
     while (!gbm_surface_has_free_buffers(surface->gbm)) {
@@ -326,12 +367,31 @@ Boolean eglSwapBuffers(Handle display, Handle value) {
         if (wl_display_read_events(wayland) < 0 ||
             wl_display_dispatch_queue_pending(wayland, queue) < 0) return 0;
     }
-    if (!swap || !swap(display, surface->egl)) return 0;
+    return 1;
+}
+
+typedef Boolean (*DamageProc)(Handle, Handle, const int *, int);
+
+// GTK uses the EXT entry point when the display advertises it. All three swap
+// entry points must give Mali its own EGLSurface, then commit the resulting BO.
+static Boolean swap_buffers(Handle display, Handle value, const char *damage_api,
+                            const int *rects, int count) {
+    struct surface *surface = find_surface(value);
+    Handle native = surface ? surface->egl : value;
+    if (surface && !wait_for_buffer(surface)) return 0;
+    Boolean swapped;
+    if (damage_api) {
+        DamageProc swap = (DamageProc)extension(damage_api);
+        swapped = swap && swap(display, native, rects, count);
+    } else {
+        Boolean (*swap)(Handle, Handle) = symbol("eglSwapBuffers");
+        swapped = swap && swap(display, native);
+    }
+    if (!swapped || !surface) return swapped;
     struct gbm_bo *bo = gbm_surface_lock_front_buffer(surface->gbm);
     if (!bo) return 0;
-    struct frame *frame = surface->frames;
     // Reuse wl_buffer objects by GBM user-data; no allocation per rendered frame.
-    frame = gbm_bo_get_user_data(bo);
+    struct frame *frame = gbm_bo_get_user_data(bo);
     if (!frame) {
         frame = calloc(1, sizeof(*frame));
         if (!frame) { gbm_surface_release_buffer(surface->gbm, bo); return 0; }
@@ -354,7 +414,29 @@ Boolean eglSwapBuffers(Handle display, Handle value) {
     wl_surface_attach(surface->window->surface, frame->buffer, 0, 0);
     wl_surface_damage(surface->window->surface, 0, 0, INT32_MAX, INT32_MAX);
     wl_surface_commit(surface->window->surface);
-    return wl_display_flush(wayland) >= 0;
+    int result = wl_display_flush(wayland) >= 0 || errno == EAGAIN;
+    static unsigned long submitted;
+    if (result && (++submitted == 1 || (tracing() && submitted % 60 == 0))) {
+        const char *(*gl_string)(unsigned) = (typeof(gl_string))extension("glGetString");
+        const char *renderer = gl_string ? gl_string(0x1F01) : NULL; // GL_RENDERER
+        fprintf(stderr, "DENIAL_SETTINGS_GPU buffer-submit=%lu size=%dx%d swap=%s renderer=%s\n",
+                submitted, surface->width, surface->height, damage_api ? damage_api : "eglSwapBuffers",
+                renderer ? renderer : "unknown");
+    }
+    return result;
+}
+Boolean eglSwapBuffers(Handle display, Handle value) {
+    return swap_buffers(display, value, NULL, NULL, 0);
+}
+Boolean eglSwapBuffersWithDamageEXT(Handle display, Handle value, const int *rects, int count) {
+    return swap_buffers(display, value, "eglSwapBuffersWithDamageEXT", rects, count);
+}
+Boolean eglSwapBuffersWithDamageKHR(Handle display, Handle value, const int *rects, int count) {
+    return swap_buffers(display, value, "eglSwapBuffersWithDamageKHR", rects, count);
+}
+Boolean eglSetDamageRegionKHR(Handle display, Handle value, const int *rects, int count) {
+    DamageProc set = (DamageProc)extension("eglSetDamageRegionKHR");
+    return set && set(display, native_surface(value), rects, count);
 }
 Boolean eglDestroySurface(Handle display, Handle value) {
     unsigned (*destroy)(Handle, Handle) = symbol("eglDestroySurface");
@@ -376,7 +458,9 @@ Proc eglGetProcAddress(const char *name) {
     MAP(eglGetDisplay); MAP(eglGetPlatformDisplay); MAP(eglGetPlatformDisplayEXT);
     MAP(eglQueryString); MAP(eglCreateWindowSurface); MAP(eglCreatePlatformWindowSurface);
     MAP(eglCreatePlatformWindowSurfaceEXT); MAP(eglSwapBuffers); MAP(eglDestroySurface);
+    MAP(eglSwapBuffersWithDamageEXT); MAP(eglSwapBuffersWithDamageKHR); MAP(eglSetDamageRegionKHR);
     MAP(eglMakeCurrent); MAP(eglQuerySurface); MAP(eglSurfaceAttrib); MAP(eglGetCurrentSurface);
+    MAP(eglChooseConfig); MAP(eglGetConfigAttrib); MAP(eglCreateContext);
     MAP(eglCreateSync); MAP(eglDestroySync); MAP(eglClientWaitSync); MAP(eglWaitSync);
     MAP(eglGetSyncAttrib); MAP(eglCreateImage); MAP(eglDestroyImage); MAP(eglCreatePlatformPixmapSurface);
     Proc (*get)(const char *) = symbol("eglGetProcAddress");

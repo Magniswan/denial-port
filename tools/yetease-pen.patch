@@ -1,0 +1,78 @@
+--- a/app/lib/ui/shell.dart
++++ b/app/lib/ui/shell.dart
+@@ -18,7 +18,8 @@
+ import 'sidebar.dart';
+ import 'widgets.dart';
+ 
+-bool get isDesktop => Platform.isLinux || Platform.isWindows || Platform.isMacOS;
++bool get isDesktop => !const bool.fromEnvironment('YETEASE_PEN') &&
++    (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+ 
+ class Shell extends StatefulWidget {
+   const Shell({super.key});
+@@ -337,20 +338,22 @@
+   Widget build(BuildContext context) {
+     final p = context.palette;
+     final app = AppState.I;
+-    final narrow = MediaQuery.sizeOf(context).width < 600;
++    final width = MediaQuery.sizeOf(context).width;
++    final narrow = width < 600;
++    final compact = width < 360;
+     return DragArea(
+       child: SizedBox(
+         height: Tokens.topBarHeight + 8,
+         child: Row(
+           children: [
+-            const SizedBox(width: 20),
++            SizedBox(width: compact ? 4 : 20),
+             if (widget.onMenu != null) ...[IconBtn(Icons.menu_rounded, onTap: widget.onMenu), const SizedBox(width: 8)],
+             ValueListenableBuilder(
+               valueListenable: Nav.canPop,
+               builder: (context, can, _) =>
+                   _OutlinedIcon(icon: Icons.chevron_left_rounded, onTap: can ? Nav.back : null),
+             ),
+-            const SizedBox(width: 12),
++            SizedBox(width: compact ? 4 : 12),
+             Expanded(
+               child: Align(
+                 alignment: Alignment.centerLeft,
+@@ -398,7 +401,7 @@
+                 ),
+               ),
+             ),
+-            const SizedBox(width: 16),
++            SizedBox(width: compact ? 4 : 16),
+             ValueListenableBuilder(
+               valueListenable: app.account,
+               builder: (context, acc, _) => Hover(
+@@ -428,7 +431,7 @@
+               ),
+             ),
+             const SizedBox(width: 12),
+-            IconBtn(Icons.settings_outlined, tooltip: '设置', onTap: () => Nav.root('settings', const SettingsPage())),
++            if (!compact) IconBtn(Icons.settings_outlined, tooltip: '设置', onTap: () => Nav.root('settings', const SettingsPage())),
+             if (isDesktop) ...[
+               Container(width: 1, height: 18, margin: const EdgeInsets.symmetric(horizontal: 10), color: p.divider),
+               const WindowButtons(),
+--- a/app/linux/runner/my_application.cc
++++ b/app/linux/runner/my_application.cc
+@@ -82,7 +82,11 @@
+     gtk_window_set_title(window, "YetEase Music");
+   }
+ 
+-  gtk_window_set_default_size(window, 1280, 720);
++  if (g_getenv("DENIAL_PORT_DESKTOP")) {
++    gtk_window_fullscreen(window);
++  } else {
++    gtk_window_set_default_size(window, 1280, 720);
++  }
+ 
+   // 窗口图标：X11 与任务栏回退用。GNOME Wayland 下按 APPLICATION_ID 匹配 .desktop 里的图标。
+   g_autofree gchar* exe = g_file_read_link("/proc/self/exe", nullptr);
+@@ -96,3 +100,6 @@
+   g_autoptr(FlDartProject) project = fl_dart_project_new();
++  if (g_getenv("DENIAL_PORT_DESKTOP") != nullptr) {
++    fl_dart_project_set_enable_impeller(project, FALSE);
++  }
+   fl_dart_project_set_dart_entrypoint_arguments(
+       project, self->dart_entrypoint_arguments);

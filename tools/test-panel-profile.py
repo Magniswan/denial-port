@@ -16,9 +16,10 @@ def profile(**changes):
     ) + '}\n}\n'
 
 
-def run(text, width=480, height=960):
+def run(text, width=480, height=960, orientation='firmware'):
     return subprocess.run(
         ['awk', '-v', f'mode_width={width}', '-v', f'mode_height={height}',
+         '-v', f'orientation={orientation}',
          '-f', str(script)], input=text, text=True, capture_output=True
     )
 
@@ -37,4 +38,11 @@ for text in [profile(tp_direction=0), profile(tp_xoffset=-1)]:
     assert run(text).stdout.splitlines() == [rectangle]
 assert run(profile(width=480, height=960, xoffset=0, yoffset=0,
                    direction=0, tp_direction=0, tp_xoffset=0)).stdout.splitlines()[0] == '0,0,480,960,0'
+portrait = run(profile(), orientation='portrait')
+assert portrait.stdout.splitlines()[0] == '107,0,266,960,0'
+assert portrait.stdout.splitlines()[1] == matrix  # orientation cannot change calibration
+assert run(profile(), orientation='landscape').stdout == result.stdout
+assert run(profile(), orientation='invalid').returncode != 0
+assert run(profile(width=480, height=960, xoffset=0, yoffset=0,
+                   direction=0), orientation='landscape').stdout.splitlines()[0] == '0,0,480,960,270'
 print('Validated visible viewport, touch endpoints and invalid firmware profiles')

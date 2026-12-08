@@ -16,10 +16,12 @@
 #include "jsmodules/JSCModuleExtension.h"
 
 static pid_t worker;
+static int worker_result = -1;
 static time_t deadline;
 static int stopping;
 static int exit_code;
 static char log_path[PATH_MAX];
+static char status_path[PATH_MAX];
 
 static time_t monotonic_seconds(void)
 {
@@ -34,6 +36,15 @@ static void signal_worker(int signal)
         kill(worker, signal);
 }
 
+static void report_start_failure(const char code[4])
+{
+    ssize_t n;
+    do {
+        n = write(3, code, 3);
+    } while (n < 0 && errno == EINTR);
+    _exit(atoi(code));
+}
+
 static void collect_worker(void)
 {
     if (!worker)
@@ -41,13 +52,20 @@ static void collect_worker(void)
 
     int status = 0;
     pid_t result = waitpid(worker, &status, WNOHANG);
-    if (result == worker) {
-        exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    if (result == worker || (result < 0 && errno == ECHILD)) {
+        exit_code = result == worker ?
+            (WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status)) : 125;
+        char code[4] = {0};
+        ssize_t n;
+        do {
+            n = read(worker_result, code, sizeof(code) - 1);
+        } while (n < 0 && errno == EINTR);
+        close(worker_result);
+        worker_result = -1;
+        if (n == 3 && strspn(code, "0123456789") == 3 && atoi(code) <= 255)
+            exit_code = atoi(code);
         worker = 0;
-    } else if (result < 0 && errno == ECHILD) {
-        exit_code = 125;
-        worker = 0;
-    } else if (monotonic_seconds() >= deadline) {
+    } else if (deadline && monotonic_seconds() >= deadline) {
         signal_worker(stopping ? SIGKILL : SIGTERM);
         stopping = 1;
         deadline = monotonic_seconds() + 3;
@@ -72,6 +90,37 @@ static int append_path(char out[PATH_MAX], const char *root, const char *suffix)
     return length > 0 && length < PATH_MAX;
 }
 
+static int install_root(const char *assets, char root[PATH_MAX])
+{
+    char profile[PATH_MAX], line[PATH_MAX + 64];
+    if (!append_path(profile, assets, "install-profile.conf"))
+        return 0;
+    FILE *input = fopen(profile, "r");
+    if (!input)
+        return 0;
+    int valid = 0;
+    while (fgets(line, sizeof(line), input)) {
+        const char *prefix = "DENIAL_INSTALL_ROOT=";
+        if (strncmp(line, prefix, strlen(prefix)))
+            continue;
+        char *path = line + strlen(prefix);
+        path[strcspn(path, "\r\n")] = 0;
+        if (path[0] != '/' || strlen(path) >= PATH_MAX ||
+            strstr(path, "..") || strstr(path, "//") || strlen(path) < 8)
+            break;
+        if (mkdir(path, 0700) != 0 && errno != EEXIST)
+            break;
+        struct stat info;
+        if (lstat(path, &info) || !S_ISDIR(info.st_mode) || info.st_uid != geteuid() ||
+            !realpath(path, root) || strcmp(path, root))
+            break;
+        valid = 1;
+        break;
+    }
+    fclose(input);
+    return valid;
+}
+
 static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
     (void)self;
@@ -80,7 +129,7 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
         return JS_ThrowInternalError(ctx, "Denial 正在运行");
 
     char workspace[PATH_MAX], data[PATH_MAX], assets[PATH_MAX], state[PATH_MAX];
-    char script[PATH_MAX], supervisor[PATH_MAX], lock[PATH_MAX], output[PATH_MAX];
+    char script[PATH_MAX], legacy[PATH_MAX], lock[PATH_MAX], output[PATH_MAX];
     if (argc != 3 || !resolve_dir(ctx, argv[0], workspace) ||
         !resolve_dir(ctx, argv[1], data) || !JS_IsString(argv[2]))
         return JS_ThrowInternalError(ctx, "Falcon 未提供应用目录");
@@ -88,23 +137,27 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
     const char *mode = JS_ToCString(ctx, argv[2]);
     if (!mode)
         return JS_EXCEPTION;
-    const char *operation = !strcmp(mode, "probe") ? "probe" :
+    const char *operation = !strcmp(mode, "status") ? "status" :
+                            !strcmp(mode, "check") ? "check" :
+                            !strcmp(mode, "report") ? "report" :
+                            !strcmp(mode, "install") ? "install" :
+                            !strcmp(mode, "repair") ? "repair" :
                             !strcmp(mode, "desktop") ? "desktop" : NULL;
     JS_FreeCString(ctx, mode);
     if (!operation)
         return JS_ThrowTypeError(ctx, "Unknown Denial operation");
 
     if (!append_path(assets, workspace, "assets") ||
-        !append_path(script, assets, "run-denial.sh") ||
-        !append_path(supervisor, assets, "display-session") ||
-        !append_path(state, data, "denial") ||
+        !append_path(script, assets, "install-denial.sh") ||
+        !append_path(legacy, data, "denial") ||
+        !install_root(assets, state) ||
         !append_path(lock, state, "launch.lock") ||
-        !append_path(output, state, "latest.log"))
-        return JS_ThrowInternalError(ctx, "应用目录太长");
+        !append_path(output, state, !strcmp(operation, "desktop") ? "latest.log" :
+                     (!strcmp(operation, "install") || !strcmp(operation, "repair")) ?
+                     "installer-task.log" : "manager.log"))
+        return JS_ThrowInternalError(ctx, "独立安装目录或设备配置无法使用");
     if (access(script, R_OK) != 0)
         return JS_ThrowInternalError(ctx, "找不到包内 Denial 启动脚本");
-    if (!strcmp(operation, "desktop") && chmod(supervisor, 0700) != 0)
-        return JS_ThrowInternalError(ctx, "无法执行 Denial 显示切换程序");
     if (mkdir(state, 0700) != 0 && errno != EEXIST)
         return JS_ThrowInternalError(ctx, "无法创建 Denial 数据目录");
     struct stat state_info;
@@ -112,16 +165,36 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
         state_info.st_uid != geteuid())
         return JS_ThrowInternalError(ctx, "应用数据目录无法使用");
 
+    if (!append_path(status_path, state, "manager-status.json"))
+        return JS_ThrowInternalError(ctx, "Invalid framework status path");
+    int channel[2];
+    if (pipe2(channel, O_CLOEXEC | O_NONBLOCK) < 0)
+        return JS_ThrowInternalError(ctx, "无法创建任务状态管道");
+    const int desktop = !strcmp(operation, "desktop");
     const pid_t parent = getpid();
     pid_t child = fork();
-    if (child < 0)
+    if (child < 0) {
+        close(channel[0]);
+        close(channel[1]);
         return JS_ThrowInternalError(ctx, "无法启动 Denial");
+    }
     if (child == 0) {
+        close(channel[0]);
         if (setsid() < 0 || prctl(PR_SET_PDEATHSIG, SIGTERM) < 0 || getppid() != parent)
+            _exit(125);
+        /* Reserve fd 3 before opening the lock and log. Keep it private to
+         * the reporting shell. The desktop must exec directly from Falcon's
+         * child for the installed display supervisor to verify its parent. */
+        if (channel[1] != 3) {
+            if (dup2(channel[1], 3) < 0)
+                _exit(125);
+            close(channel[1]);
+        }
+        if (fcntl(3, F_SETFD, desktop ? FD_CLOEXEC : 0) < 0)
             _exit(125);
         int lock_fd = open(lock, O_CREAT | O_NOFOLLOW | O_WRONLY, 0600);
         if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB) != 0)
-            _exit(75);
+            report_start_failure("075");
         int log_fd = open(output, O_CREAT | O_NOFOLLOW | O_TRUNC | O_WRONLY, 0600);
         if (log_fd < 0)
             _exit(125);
@@ -129,17 +202,34 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
             _exit(125);
         if (log_fd > STDERR_FILENO)
             close(log_fd);
+        struct sigaction defaults = { .sa_handler = SIG_DFL };
+        sigemptyset(&defaults.sa_mask);
         sigset_t empty;
         sigemptyset(&empty);
-        sigprocmask(SIG_SETMASK, &empty, NULL);
-        execl("/bin/sh", "sh", script, assets, state, operation, (char *)NULL);
-        _exit(126);
+        if (sigaction(SIGCHLD, &defaults, NULL) < 0 || sigaction(SIGTERM, &defaults, NULL) < 0 ||
+            sigprocmask(SIG_SETMASK, &empty, NULL) < 0)
+            _exit(125);
+        if (desktop) {
+            execl("/bin/sh", "sh", script, assets, state, operation, legacy, (char *)NULL);
+        } else {
+            /* Falcon can auto-reap this child. Its shell can still wait for
+             * the actual command and report its exit code over the pipe. */
+            execl("/bin/sh", "sh", "-c",
+                  "trap 'trap \"\" TERM; kill -TERM -$$; wait; printf 143 >&3; exit 143' TERM\n"
+                  "/bin/sh \"$@\" 3>&- &\nwait $!\n"
+                  "rc=$?\nprintf '%03d' \"$rc\" >&3\nexit \"$rc\"",
+                  "denial-worker", script, assets, state, operation, legacy, (char *)NULL);
+        }
+        report_start_failure("126");
     }
 
+    close(channel[1]);
+    worker_result = channel[0];
     memcpy(log_path, output, strlen(output) + 1);
     worker = child;
     stopping = 0;
-    deadline = monotonic_seconds() + 180;
+    deadline = !strcmp(operation, "desktop") ? 0 :
+               monotonic_seconds() + (!strcmp(operation, "status") ? 90 : 10800);
     return JS_UNDEFINED;
 }
 
@@ -196,7 +286,30 @@ static JSValue log_tail(JSContext *ctx, JSValueConst self, int argc, JSValueCons
     return JS_NewStringLen(ctx, buffer + first, (size_t)(length - first));
 }
 
+static JSValue read_result(JSContext *ctx, const char *path)
+{
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return JS_ThrowInternalError(ctx, "无法读取管理器状态");
+    char buffer[32768];
+    ssize_t n = read(fd, buffer, sizeof(buffer));
+    close(fd);
+    if (n <= 0 || n == sizeof(buffer)) return JS_ThrowInternalError(ctx, "管理器数据异常");
+    return JS_NewStringLen(ctx, buffer, (size_t)n);
+}
+
+static JSValue status_result(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    return read_result(ctx, status_path);
+}
+
+static JSValue display_config(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    return read_result(ctx, "/etc/miniapp/resources/cfg.json");
+}
+
 static const JSCFunctionListEntry exports[] = {
+    JS_CFUNC_DEF("displayConfig", 0, display_config),
+    JS_CFUNC_DEF("statusResult", 0, status_result),
     JS_CFUNC_DEF("start", 3, start),
     JS_CFUNC_DEF("poll", 0, poll),
     JS_CFUNC_DEF("cancel", 0, cancel),

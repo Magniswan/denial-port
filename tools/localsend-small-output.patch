@@ -1,0 +1,42 @@
+--- a/linux/window_manager_plugin.cc
++++ b/linux/window_manager_plugin.cc
+@@ -15,6 +15,7 @@
+   GdkWindowHints window_hints;
+   GtkWidget* _event_box;
+   bool _is_prevent_close;
++  bool fit_output;
+   bool _is_frameless;
+   bool _is_always_on_top;
+   bool _is_always_on_bottom;
+@@ -274,6 +275,9 @@
+ }
+ 
+ static FlMethodResponse* set_bounds(WindowManagerPlugin* self, FlValue* args) {
++  if (self->fit_output) {
++    return FL_METHOD_RESPONSE(fl_method_success_response_new(fl_value_new_bool(true)));
++  }
+   FlValue* x = fl_value_lookup_string(args, "x");
+   FlValue* y = fl_value_lookup_string(args, "y");
+   if (x != nullptr && y != nullptr) {
+@@ -298,6 +302,21 @@
+   const float width = fl_value_get_float(fl_value_lookup_string(args, "width"));
+   const float height =
+       fl_value_get_float(fl_value_lookup_string(args, "height"));
++
++  GdkWindow* surface = get_gdk_window(self);
++  GdkMonitor* monitor = gdk_display_get_monitor_at_window(gdk_window_get_display(surface), surface);
++  if (monitor != nullptr) {
++    GdkRectangle area;
++    gdk_monitor_get_geometry(monitor, &area);
++    self->fit_output = area.width > 0 && area.height > 0 &&
++                       (width > area.width || height > area.height);
++    if (self->fit_output) {
++      self->window_hints = static_cast<GdkWindowHints>(self->window_hints & ~GDK_HINT_MIN_SIZE);
++      gdk_window_set_geometry_hints(surface, &self->window_geometry, self->window_hints);
++      gtk_window_fullscreen(get_window(self));
++      return FL_METHOD_RESPONSE(fl_method_success_response_new(fl_value_new_bool(true)));
++    }
++  }
+ 
+   if (width >= 0 && height >= 0) {
+     self->window_geometry.min_width = static_cast<gint>(width);
