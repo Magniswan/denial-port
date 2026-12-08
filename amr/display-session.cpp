@@ -16,6 +16,7 @@
 #include <glob.h>
 #include <signal.h>
 #include <unistd.h>
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -119,31 +120,34 @@ void screen_restore(const std::string& backlight, int brightness) {
   write_file(backlight + "/bl_power", "0\n");
   write_file(backlight + "/brightness", std::to_string(brightness) + "\n");
 }
-constexpr char kTouchSuspend[] = "/sys/kernel/touchscreen/tp_suspend";
-void resume_touch_if_awake(const std::string& backlight) {
-  if (access("/dev/input/by-path/hyn_ts", F_OK) ||
-      read_file(kTouchSuspend) != "1\n" ||
-      read_file("/tmp/.screen_state") != "screen_on=1\n" ||
-      read_file("/sys/class/drm/card0-DSI-1/dpms") != "On\n" ||
-      read_file(backlight + "/bl_power") != "0\n" ||
-      std::atoi(read_file(backlight + "/actual_brightness").c_str()) <= 0) return;
-  if (write_file(kTouchSuspend, "0\n"))
-    std::fprintf(stderr, "DENIAL_TOUCH_RESUMED\n");
-}
-bool touch_power_changed(int fd, int temp_dir_watch) {
-  alignas(inotify_event) char buffer[4096];
-  bool changed = false;
-  ssize_t size;
-  while ((size = read(fd, buffer, sizeof(buffer))) > 0) {
-    for (ssize_t i = 0; i < size;) {
-      const auto* event = reinterpret_cast<const inotify_event*>(buffer + i);
-      if (event->wd != temp_dir_watch ||
-          (event->len && !std::strcmp(event->name, ".screen_state"))) changed = true;
-      i += sizeof(*event) + event->len;
-    }
+struct HynitronPanel {
+  std::string device, suspend, dpms, backlight;
+
+  void resume_touch_if_awake() const {
+    if (read_file(suspend) != "1\n" || access(device.c_str(), F_OK) ||
+        read_file(dpms) != "On\n" || read_file(backlight + "/bl_power") != "0\n" ||
+        std::atoi(read_file(backlight + "/actual_brightness").c_str()) <= 0) return;
+    if (write_file(suspend, "0\n")) std::fprintf(stderr, "DENIAL_TOUCH_RESUMED\n");
   }
-  return changed;
-}
+};
+
+struct TouchWakeChecks {
+  long long next_ms = 0, fast_until_ms = 0;
+  static constexpr int retry_ms = 150;
+
+  void note_transition(long long now) {
+    fast_until_ms = now + 4000;
+    next_ms = std::min(next_ms, now + retry_ms);
+  }
+
+  bool take_due(long long now) {
+    if (now < next_ms) return false;
+    // KMS and driver changes inside the kernel need not emit inotify events.
+    // Keep a slow check on the existing liveness timer after wake settles.
+    next_ms = now + (now < fast_until_ms ? retry_ms : 5000);
+    return true;
+  }
+};
 int key_device(const char* path, const char* expected_name, unsigned key) {
   int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
   if (fd < 0) return -1;
@@ -165,7 +169,7 @@ bool touch_file(const std::string& path) {
   return true;
 }
 void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
-             const std::string& backlight, int brightness, int lock_fd) {
+             const HynitronPanel& panel, int brightness, int lock_fd) {
   setsid();
   signal(SIGINT, SIG_IGN);
   signal(SIGTERM, SIG_IGN);
@@ -191,8 +195,9 @@ void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
     send_signal(wrapper, SIGCONT);
   }
   if (stopped(guardian)) send_signal(guardian, SIGCONT);
-  screen_restore(backlight, brightness);
-  resume_touch_if_awake(backlight);
+  screen_restore(panel.backlight, brightness);
+  // Only the stock display owner maintains .screen_state. Denial uses KMS.
+  if (read_file("/tmp/.screen_state") == "screen_on=1\n") panel.resume_touch_if_awake();
   std::fprintf(stderr, "DENIAL_SESSION_RESTORED guardian=%d\n", guardian.pid);
   close(pipe_fd);
   close(lock_fd);
@@ -232,6 +237,8 @@ int main(int argc, char** argv) {
   int power = power_path ? key_device(power_path, nullptr, KEY_POWER)
                          : key_device("/dev/input/by-path/rk805-pwrkey", "rk805 pwrkey", KEY_POWER);
   const std::string backlight = backlight_path();
+  const HynitronPanel panel{"/dev/input/by-path/hyn_ts", "/sys/kernel/touchscreen/tp_suspend",
+                            "/sys/class/drm/card0-DSI-1/dpms", backlight};
   int brightness = backlight.empty() ? 0 :
       std::atoi(read_file(backlight + "/brightness").c_str());
   if (home < 0 || power < 0 || brightness <= 0 || access((backlight + "/bl_power").c_str(), W_OK)) {
@@ -252,7 +259,7 @@ int main(int argc, char** argv) {
     close(recovery_pipe[1]);
     close(home);
     close(power);
-    recover(recovery_pipe[0], miniapp, wrapper, guardian, backlight, brightness, lock_fd);
+    recover(recovery_pipe[0], miniapp, wrapper, guardian, panel, brightness, lock_fd);
   }
   close(recovery_pipe[0]);
   signal(SIGTERM, stop_signal);
@@ -292,13 +299,11 @@ int main(int argc, char** argv) {
   if (write(recovery_pipe[1], &runner, sizeof(runner)) != sizeof(runner)) stopping = 1;
   bool active = false;
   int touch_events = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-  int temp_dir_watch = -1;
   if (touch_events >= 0) {
-    temp_dir_watch = inotify_add_watch(touch_events, "/tmp", IN_CLOSE_WRITE | IN_MOVED_TO);
-    inotify_add_watch(touch_events, kTouchSuspend, IN_CLOSE_WRITE);
-    inotify_add_watch(touch_events, (backlight + "/bl_power").c_str(), IN_CLOSE_WRITE);
+    for (const auto& path : {panel.dpms, backlight + "/bl_power", backlight + "/actual_brightness"})
+      inotify_add_watch(touch_events, path.c_str(), IN_MODIFY | IN_CLOSE_WRITE);
   }
-  long long touch_due = 0;
+  TouchWakeChecks touch_checks;
   long long deadline = now_ms() + 45000;
   while (!stopping && alive(runner)) {
     if (!active && access(ready.c_str(), F_OK) == 0) {
@@ -314,19 +319,16 @@ int main(int argc, char** argv) {
       }
       if (!touch_file(released)) break;
       active = true;
-      touch_due = now_ms() + 500;
+      touch_checks.note_transition(now_ms());
       std::fprintf(stderr, "DENIAL_SESSION_ACTIVE miniapp=%d guardian=%d runner=%d\n",
                    miniapp.pid, guardian.pid, runner_pid);
     }
     if (!active && now_ms() > deadline) break;
-    if (active && touch_due && now_ms() >= touch_due) {
-      resume_touch_if_awake(backlight);
-      touch_due = 0;
-    }
+    if (active && touch_checks.take_due(now_ms())) panel.resume_touch_if_awake();
     // Input wakes poll immediately. Check child liveness less often after handoff.
     int timeout = active ? 1000 : 100;
-    if (touch_due) {
-      const long long left = touch_due - now_ms();
+    if (active) {
+      const long long left = touch_checks.next_ms - now_ms();
       if (left < timeout) timeout = left > 0 ? static_cast<int>(left) : 0;
     }
     struct pollfd inputs[] = {{home, POLLIN, 0}, {power, POLLIN, 0},
@@ -335,8 +337,9 @@ int main(int argc, char** argv) {
     if (count < 0 && errno != EINTR) break;
     for (auto& input : inputs) {
       if (input.fd == touch_events) {
-        if ((input.revents & POLLIN) && touch_power_changed(touch_events, temp_dir_watch) && active)
-          touch_due = now_ms() + 500;
+        alignas(inotify_event) char events[4096];
+        if ((input.revents & POLLIN) && read(touch_events, events, sizeof(events)) > 0 && active)
+          touch_checks.note_transition(now_ms());
         continue;
       }
       if (!input.revents) continue;
@@ -350,7 +353,7 @@ int main(int argc, char** argv) {
         } else if (active && input.fd == power && event.type == EV_KEY &&
                    event.code == KEY_POWER && (event.value == 0 || event.value == 1)) {
           const unsigned char key = static_cast<unsigned char>(event.value);
-          if (key == 0) touch_due = now_ms() + 500;
+          touch_checks.note_transition(now_ms());
           ssize_t sent;
           do {
             sent = write(power_pipe[1], &key, sizeof(key));
