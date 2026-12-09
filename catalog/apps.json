@@ -2,5 +2,6 @@
   {"part": "localsend", "title": "LocalSend", "executable": "desktop-apps/opt/localsend_app/localsend_app"},
   {"part": "piliplus", "title": "PiliPlus", "executable": "desktop-apps/opt/piliplus/piliplus"},
   {"part": "yeteasemusic", "title": "YetEaseMusic NetEase Music", "executable": "desktop-apps/opt/yeteasemusic/yetease-music"},
-  {"part": "fluffychat", "title": "FluffyChat", "executable": "desktop-apps/opt/fluffychat/fluffychat"}
+  {"part": "fluffychat", "title": "FluffyChat", "executable": "desktop-apps/opt/fluffychat/fluffychat"},
+  {"part": "epiphany", "title": "网页浏览器 · GNOME Web", "executable": "desktop-apps/opt/epiphany/launch"}
 ]

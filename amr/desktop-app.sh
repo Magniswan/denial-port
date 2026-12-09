@@ -5,12 +5,15 @@ runtime=$DENIAL_PORT_RUNTIME
 desktop=$DENIAL_PORT_DESKTOP
 app=${0##*/}
 case "$app" in
-    localsend_app|yetease-music|piliplus|denial-app-fluffychat)
+    localsend_app|yetease-music|piliplus|denial-app-fluffychat|denial-app-epiphany)
         # Resolve once so a subsequent install cannot change a running app's libraries.
         desktop=$(cd "$desktop" && pwd -P)
         if [ -d "${desktop%/*}/runtime" ]; then runtime=${desktop%/*}/runtime; fi
         export DENIAL_PORT_DESKTOP=$desktop DENIAL_PORT_RUNTIME=$runtime ;;
 esac
+if [ "$app" = denial-app-epiphany ]; then
+    exec "$desktop/opt/epiphany/launch" "$@" >>"$XDG_RUNTIME_DIR/$app.log" 2>&1
+fi
 libs=$desktop/usr/lib/aarch64-linux-gnu:$desktop/lib/aarch64-linux-gnu
 export XDG_DATA_DIRS=$desktop/usr/share:$runtime/denial/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 export GDK_BACKEND=wayland
