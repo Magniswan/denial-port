@@ -13,6 +13,8 @@ Denial 桌面、四个应用及各自的依赖由下列作者和社区开发。�
 
 ## 运行库、输入和素材
 
+- Orange 的电池服务使用 Debian Bookworm 的 UPower `0.99.20-2` ARM64 二进制，随包保留 Debian 版权和许可。内核事件适配库用本仓库源码交叉编译。[Debian 对应源码](https://sources.debian.org/src/upower/0.99.20-2/) · [组包脚本](tools/prepare-upower.py) · [事件适配库](tools/upower-kernel-events.c)
+
 - 桌面壳使用 Denial 维护的 Flutter 与 Skia 分支。用于构建应用的 Flutter SDK 为 3.47.9（BSD-3-Clause），具体补丁随应用构建配方走。各自的引擎资源有独立许可。[桌面引擎来源锁](https://github.com/denialwm/denial/blob/0418bb0c4060b495b22e5f7e0ed932202589ba51/prebuilt/flutter-engine/SOURCE_LOCK.json) · [Flutter 应用 SDK](https://github.com/flutter/flutter/tree/c197ca5199e9ee5661e865596c9c07294dfab51c)
 - PiliPlus 使用 LiJianying 等维护的 cnativeapi 0.5.10 和 nativeapi-core（MIT），本地调整构建 hook 的 sysroot。弹幕补丁针对 bggRGjQaUbCoE 派生自 Predidit 的 canvas_danmaku，MIT，基线 `435063d`。[nativeapi](https://github.com/libnativeapi/nativeapi) · [nativeapi-core](https://github.com/libnativeapi/nativeapi-core) · [弹幕分支](https://github.com/bggRGjQaUbCoE/canvas_danmaku/tree/435063d093bdc0dde70616a2c30552411c9e13e0) · [弹幕原仓库](https://github.com/Predidit/canvas_danmaku)
 - 简化字拼音词典来自 Rime，含 Android Pinyin IME 派生数据，Apache-2.0；生成词表时复制 LICENSE 与 AUTHORS。工作区另有朙月拼音参考数据，其 LGPL 和混合来源详见原项目 AUTHORS。Noto CJK 字体遵循 SIL OFL 1.1。[词表构建](tools/build-keyboard-dictionary.py) · [简化字拼音](https://github.com/rime/rime-pinyin-simp/tree/0c6861ef7420ee780270ca6d993d18d4101049d0) · [朙月拼音](https://github.com/rime/rime-luna-pinyin/tree/84685a7e7793e43278ca29368977b79d74d37a03) · [Noto CJK](https://github.com/notofonts/noto-cjk)

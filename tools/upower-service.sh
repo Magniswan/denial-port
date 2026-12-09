@@ -5,6 +5,7 @@ umask 077
 base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 package=$base/upower-0.99.20
 binary=$package/usr/libexec/upowerd
+shim=$package/libpen-upower-uevent.so
 state=${DENIAL_UPOWER_STATE:-$base/upower-state}
 target=/etc/dbus-1/system.conf
 config=$state/system.conf
@@ -22,7 +23,18 @@ owned_pid() {
     read -r service_pid <"$state/pid"
     case "$service_pid" in ''|*[!0-9]*) return 1 ;; esac
     [ -r "/proc/$service_pid/cmdline" ] || return 1
-    tr '\000' '\n' <"/proc/$service_pid/cmdline" | grep -Fxq "$binary"
+    tr '\000' '\n' <"/proc/$service_pid/cmdline" | grep -Fxq "${1:-$binary}"
+}
+
+stop_owned() {
+    owned_pid "$1" || return 0
+    kill "$service_pid" || ! owned_pid "$1" || return 1
+    attempt=0
+    while owned_pid "$1" && [ "$attempt" -lt 30 ]; do
+        sleep 0.1
+        attempt=$((attempt + 1))
+    done
+    if owned_pid "$1"; then echo 'UPower did not stop' >&2; return 1; fi
 }
 
 reload_bus() {
@@ -37,13 +49,38 @@ case "${1:-start}" in
         export UPOWER_CONF_FILE_NAME=$package/etc/UPower/UPower.conf
         export UPOWER_HISTORY_DIR=$state/history
         exec /lib/ld-linux-aarch64.so.1 \
-            --preload "$package/libpen-upower-uevent.so" \
+            --preload "$shim" \
             --library-path "$package/usr/lib/aarch64-linux-gnu:/lib:/usr/lib" "$binary"
         ;;
     start)
-        has_owner && { echo 'UPOWER already running'; exit 0; }
         test -x "$binary"
+        test -s "$shim"
         grep -aq 'rockchip,rk3562-orange-v10' /proc/device-tree/compatible
+        case "$base" in
+            */releases/online-*/services)
+                # Earlier online releases recorded only the PID. Match the
+                # entire binary argument beneath this installation's releases.
+                releases=${base%/online-*/services}
+                if [ -r "$state/pid" ]; then
+                    read -r previous_pid <"$state/pid"
+                    case "$previous_pid" in
+                        ''|*[!0-9]*) ;;
+                        *)
+                            if [ -r "/proc/$previous_pid/cmdline" ]; then
+                                previous=$(tr '\000' '\n' <"/proc/$previous_pid/cmdline" |
+                                    grep '/services/upower-0\.99\.20/usr/libexec/upowerd$' || :)
+                                case "$previous" in
+                                    "$releases"/online-*/services/upower-0.99.20/usr/libexec/upowerd)
+                                        if [ "$previous" != "$binary" ]; then stop_owned "$previous"; fi
+                                        ;;
+                                esac
+                            fi
+                            ;;
+                    esac
+                fi
+                ;;
+        esac
+        has_owner && { echo 'UPOWER already running'; exit 0; }
         if ! cmp -s "$config" "$target"; then
             # Do not replace another component's mount or change the EROFS image.
             if awk '$2 == "/etc/dbus-1/system.conf" {found=1} END {exit !found}' /proc/mounts; then
@@ -68,23 +105,18 @@ case "${1:-start}" in
         printf '%s\n' "$!" >"$state/pid"
         attempt=0
         while [ "$attempt" -lt 30 ]; do
-            if has_owner; then echo 'UPOWER ready'; exit 0; fi
+            if owned_pid "$binary" && grep -Fq "$shim" "/proc/$service_pid/maps" && has_owner; then
+                echo 'UPOWER ready'; exit 0
+            fi
             sleep 0.1
             attempt=$((attempt + 1))
         done
+        stop_owned "$binary" || :
         echo "UPower failed; see $state/daemon.log" >&2
         exit 1
         ;;
     stop|disable)
-        if owned_pid; then
-            kill "$service_pid"
-            attempt=0
-            while owned_pid && [ "$attempt" -lt 30 ]; do
-                sleep 0.1
-                attempt=$((attempt + 1))
-            done
-            if owned_pid; then echo 'UPower did not stop' >&2; exit 1; fi
-        fi
+        stop_owned "$binary"
         if [ "$1" = disable ] && cmp -s "$config" "$target"; then
             umount "$target"
             reload_bus

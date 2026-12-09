@@ -164,16 +164,15 @@ with tempfile.TemporaryDirectory(prefix="denial-distribution-") as tmp, tempfile
     subprocess.run(["sh", root/"tools/stage-app-center.sh", program], check=True)
     subprocess.run(["sh", root/"tools/build-notification-helper.sh", program], check=True)
     subprocess.run(["sh", root/"tools/build-gtk-file-chooser.sh", program], check=True)
-    unpack(dist/"upower-arm64.tar.gz",program/"services/upower-0.99.20")
-    copy(root/"tools/upower-service.sh",program/"services/upower-service.sh")
     # Sources remain available from the distribution server without occupying pen storage.
     sources = out/"sources"
     sources.mkdir(exist_ok=True)
+    subprocess.run([sys.executable, root/"tools/prepare-upower.py", "--stage", program/"services", "--sources", sources], check=True)
     (program/"denial-rk3562-packaging-source.zip").unlink(missing_ok=True)
     for path in program.glob("*.zip"):
         shutil.move(path,sources/path.name)
     (program/"files.sha256").unlink(missing_ok=True)
-    (program/"files.sha256").write_text("".join(f"{sha(p)}  {p.relative_to(program)}\n" for p in sorted(program.rglob("*")) if p.is_file() and not p.is_symlink() and "services" not in p.relative_to(program).parts))
+    (program/"files.sha256").write_text("".join(f"{sha(p)}  {p.relative_to(program)}\n" for p in sorted(program.rglob("*")) if p.is_file() and not p.is_symlink()))
     # Windows-staged runtime files carry 0777. For identical dependencies keep executable access when any consumer needs it.
     copies = collections.defaultdict(list)
     for name,folder in parts.items():

@@ -80,9 +80,6 @@ test -n "$DENIAL_SESSION_READY" && test -n "$DENIAL_SESSION_RELEASED"
 if [ "${DENIAL_PRIVATE_FONT_MOUNTS:-0}" = 1 ]; then
     sh "$assets/session-fonts.sh" "$runtime/share/fonts" || echo 'DENIAL_FONTS standard font directory unavailable' >&2
 fi
-if [ -r "$runtime/share/fonts/NotoColorEmoji.ttf" ]; then
-    export DENIAL_EMOJI_FONT=$runtime/share/fonts/NotoColorEmoji.ttf
-fi
 
 firmware_profile=${DENIAL_FIRMWARE_PROFILE:-/etc/miniapp/resources/cfg.json}
 connector_dir=${selected_connector%/*}
