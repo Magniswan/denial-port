@@ -34,16 +34,7 @@ start_audio() {
         return 0
     fi
 
-    speaker_pcm=${DENIAL_ALSA_PLAYBACK_PCM:-}
-    if [ -z "$speaker_pcm" ]; then
-        # Buildroot may set PCM default to PulseAudio. Use the firmware's
-        # named speaker route when present, else resolve an ALSA playback card.
-        if [ -r /etc/asound.conf ] && grep -Eq '^[[:space:]]*pcm\.speaker[[:space:]]*\{' /etc/asound.conf; then
-            speaker_pcm=speaker
-        elif [ -r /proc/asound/pcm ]; then
-            speaker_pcm=$(awk -F '[-:]' '/playback [1-9]/ {printf "plughw:%d,%d\n", $1, $2; exit}' /proc/asound/pcm)
-        fi
-    fi
+    speaker_pcm=$(speaker_playback_pcm)
     if [ -n "$speaker_pcm" ]; then
         # Preserve the native miniapp speaker level, including mute.
         if pactl load-module module-alsa-sink "device=$speaker_pcm" sink_name=denial_speaker tsched=0 >/dev/null 2>&1; then
@@ -61,6 +52,16 @@ start_audio() {
     fi
     watch_bluetooth_outputs &
     audio_route_worker=$!
+}
+
+speaker_playback_pcm() {
+    if [ -n "${DENIAL_ALSA_PLAYBACK_PCM:-}" ]; then
+        printf '%s\n' "$DENIAL_ALSA_PLAYBACK_PCM"
+    elif [ -r /etc/asound.conf ] && grep -Eq '^[[:space:]]*pcm\.speaker[[:space:]]*\{' /etc/asound.conf; then
+        echo speaker
+    elif [ -r /proc/asound/pcm ]; then
+        awk -F '[-:]' '/playback [1-9]/ {printf "plughw:%d,%d\n", $1, $2; exit}' /proc/asound/pcm
+    fi
 }
 
 enable_bluetooth_discovery() {
@@ -139,15 +140,26 @@ watch_bluetooth_outputs() {
     events=$audio_dir/route-events
     mkfifo "$events" || exit 1
     subscriber=
+    pcm_monitor=
     trap 'exit 0' TERM INT
-    trap '[ -z "$subscriber" ] || kill "$subscriber" 2>/dev/null || :; rm -f "$events"' EXIT
+    trap 'for pid in "$subscriber" "$pcm_monitor"; do
+        [ -z "$pid" ] || kill "$pid" 2>/dev/null || :
+    done; rm -f "$events"' EXIT
     previous=
     bluealsa=0
     if command -v bluealsa-aplay >/dev/null && ! pactl info | grep -q PipeWire; then bluealsa=1; fi
     while :; do
-        pactl subscribe >"$events" 2>/dev/null &
+        # Keep subscriber failure detectable while also accepting BlueALSA D-Bus events.
+        exec 7<>"$events"
+        pactl subscribe 7>&- >"$events" 2>/dev/null &
         subscriber=$!
-        exec 7<"$events"
+        if [ "$bluealsa" = 1 ] && command -v dbus-monitor >/dev/null; then
+            dbus-monitor --system --profile \
+                "type='signal',sender='org.bluealsa',interface='org.bluealsa.Manager1'" \
+                "type='signal',sender='org.bluealsa',interface='org.freedesktop.DBus.ObjectManager'" \
+                7>&- >"$events" 2>/dev/null &
+            pcm_monitor=$!
+        fi
         # The firmware server can already be running with only its speaker.
         # Register discovery on the same server from which the UI lists sinks.
         enable_bluetooth_discovery || echo 'DENIAL_AUDIO Bluetooth discovery unavailable'
@@ -172,11 +184,18 @@ watch_bluetooth_outputs() {
                 fi
             fi
             while IFS= read -r -t 10 event <&7; do
-                case "$event" in *" on sink #"*) break ;; *) continue ;; esac
+                case "$event" in
+                    *" on sink #"*|*PCMAdded|*PCMRemoved|*InterfacesAdded|*InterfacesRemoved) break ;;
+                esac
             done
             kill -0 "$subscriber" 2>/dev/null || break
         done
         exec 7<&-
+        if [ -n "$pcm_monitor" ]; then
+            kill "$pcm_monitor" 2>/dev/null || :
+            wait "$pcm_monitor" || :
+            pcm_monitor=
+        fi
         wait "$subscriber" || :
         subscriber=
         sleep 2
@@ -236,6 +255,6 @@ stop_audio() {
                 [ ! -f "$record" ] || unload_bluealsa_output "$record"
             done
         fi
-        rm -rf -- "$audio_dir"
+        if [ "$audio_dir" != "${pipewire_dir:-}" ]; then rm -rf -- "$audio_dir"; fi
     fi
 }

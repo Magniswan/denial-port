@@ -168,8 +168,27 @@ bool touch_file(const std::string& path) {
   close(fd);
   return true;
 }
+void recover_bluetooth(const std::string& runner_script, const std::string& journal) {
+  if (access(journal.c_str(), F_OK)) return;
+  const std::string script = runner_script.substr(0, runner_script.rfind('/') + 1) + "bluetooth-runtime.sh";
+  pid_t child = fork();
+  if (child == 0) {
+    setenv("DENIAL_BLUETOOTH_RECOVERY", "1", 1);
+    execl("/bin/sh", "sh", script.c_str(), journal.c_str(), static_cast<char*>(nullptr));
+    _exit(127);
+  }
+  int status = 0;
+  pid_t waited = -1;
+  if (child > 0) {
+    do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
+  }
+  if (waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+    std::fprintf(stderr, "DENIAL_BLUETOOTH could not restore stock radio state\n");
+}
+
 void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
-             const HynitronPanel& panel, int brightness, int lock_fd) {
+             const HynitronPanel& panel, int brightness, int lock_fd,
+             const std::string& runner_script, const std::string& bluetooth_journal) {
   setsid();
   signal(SIGINT, SIG_IGN);
   signal(SIGTERM, SIG_IGN);
@@ -185,6 +204,7 @@ void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
   char unused;
   while (read(pipe_fd, &unused, 1) < 0 && errno == EINTR) {}
   if (received == sizeof(runner)) stop_runner(runner);
+  recover_bluetooth(runner_script, bluetooth_journal);
   // runDictPen counts exits and can reboot after repeated kills. Discard only
   // this stopped wrapper after its miniapp has exited, then let its original
   // guardian start a fresh wrapper. The crash counter path never executes.
@@ -249,6 +269,7 @@ int main(int argc, char** argv) {
   if (!mkdtemp(session_dir)) return 96;
   const std::string ready = std::string(session_dir) + "/ready";
   const std::string released = std::string(session_dir) + "/released";
+  const std::string bluetooth_journal = std::string(session_dir) + "/bluetooth";
   setenv("DENIAL_SESSION_READY", ready.c_str(), 1);
   setenv("DENIAL_SESSION_RELEASED", released.c_str(), 1);
   int recovery_pipe[2];
@@ -259,7 +280,8 @@ int main(int argc, char** argv) {
     close(recovery_pipe[1]);
     close(home);
     close(power);
-    recover(recovery_pipe[0], miniapp, wrapper, guardian, panel, brightness, lock_fd);
+    recover(recovery_pipe[0], miniapp, wrapper, guardian, panel, brightness, lock_fd,
+            argc > 2 ? argv[2] : "", bluetooth_journal);
   }
   close(recovery_pipe[0]);
   signal(SIGTERM, stop_signal);
@@ -374,6 +396,8 @@ int main(int argc, char** argv) {
   while (waitpid(recovery, nullptr, 0) < 0 && errno == EINTR) {}
   unlink(ready.c_str());
   unlink(released.c_str());
+  unlink((bluetooth_journal + ".tmp").c_str());
+  unlink((bluetooth_journal + ".bluealsa.tmp").c_str());
   rmdir(session_dir);
   close(lock_fd);
   if (stopping) return 0;
