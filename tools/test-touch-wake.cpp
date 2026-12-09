@@ -5,6 +5,12 @@
 #include <cassert>
 
 int main(int argc, char** argv) {
+  assert(runner_exit_code(-1, 0) == 98);
+  assert(runner_exit_code(12, 23 << 8) == 23);
+  assert(runner_exit_code(12, SIGSEGV) == 128 + SIGSEGV);
+  stop_signal(SIGTERM);
+  assert(stopping && stop_signal_number == SIGTERM);
+  stopping = stop_signal_number = 0;
   assert(argc == 2 && chdir(argv[1]) == 0);
   const HynitronPanel panel{"hyn_ts", "tp_suspend", "dpms", "."};
   for (const char* path : {"hyn_ts", "tp_suspend", "dpms", "bl_power", "actual_brightness"})

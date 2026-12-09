@@ -46,6 +46,7 @@ python3 catalog/test_catalog.py
 python3 tools/test-compose-release.py
 go test ./amr/downloader/*.go
 node tools/test-launcher.mjs
+python3 tools/test-diagnostic-runtime.py
 python3 tools/test-online-install.py dist/online-0.1.27 dist/online-0.1.28
 python3 tools/test-online-install.py dist/online-0.1.32 --app-center
 ```

@@ -14,7 +14,10 @@ from urllib.parse import parse_qs, urlsplit
 CATALOG = Path(os.environ.get("DENIAL_CATALOG", "/var/lib/denial-catalog/catalog.json"))
 REPORT_DB = Path(os.environ.get("DENIAL_REPORT_DB", "/var/lib/denial-reports/reports.sqlite3"))
 REPORT_FIELDS = {"launcher", "arch", "kernel", "compatible", "model", "framework",
-                 "display", "input", "session", "installer", "devices", "drivers", "firmware"}
+                 "display", "input", "session", "installer", "devices", "drivers", "firmware",
+                 "collector", "collection", "browser", "audio", "gpu", "snapshot"}
+REPORT_FIELDS.update(f"{source}_{field}" for source in ("current", "previous")
+                     for field in ("session", "browser", "audio", "gpu", "collection"))
 
 
 def store_report(data, database):

@@ -23,6 +23,9 @@ fi
 current=$(readlink -f "$root/current" 2>/dev/null || :)
 case "$current" in "$root"/releases/*) ;; *) current= ;; esac
 launch() {
+    export DENIAL_DIAGNOSTIC_HELPER="$helper"
+    export DENIAL_LAUNCHER_VERSION="$(cat "$assets/launcher-version")"
+    export DENIAL_DIAGNOSTIC_SESSION="$(date -u +%Y%m%dT%H%M%SZ)-$$"
     # Early online desktops only wrote these shortcuts when the app was present.
     # Retire their generated entry when an older desktop is opened after a removal.
     if [ "$mode" = desktop ]; then

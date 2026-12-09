@@ -1,4 +1,5 @@
 import copy
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -13,6 +14,31 @@ from profile_catalog import load_catalog, release_header
 
 
 class CatalogTest(unittest.TestCase):
+    def test_runtime_diagnostic_fields_and_legacy_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "reports.sqlite3"
+            base = {"launcher": ["0.1.34"], "arch": ["aarch64"], "kernel": ["5.10.160"]}
+            data = dict(base, collector=["schema=2 phase=report"],
+                        collection=["pulse_info status=missing_command"],
+                        audio=["pulse_info Default Sink: denial_speaker"],
+                        browser=["epiphany-egl.log EGL_BAD_ALLOC"],
+                        gpu=["process=WebKitWebProces gpu_fd=/dev/mali0"],
+                        snapshot=["current collector schema=2 phase=exit"],
+                        current_audio=["pulse_cards Active Profile: a2dp-sink"],
+                        current_gpu=["last_running process=deniald gpu_fd=/dev/mali0"],
+                        previous_session=["DENIAL_SESSION_EXIT stage=compositor exit=139"])
+            for report in (base, data):
+                status, receipt = store_report(report, db)
+                self.assertEqual(status, 201)
+                with closing(sqlite3.connect(db)) as connection:
+                    row = connection.execute("SELECT payload FROM reports WHERE id=?", (receipt["id"],)).fetchone()
+                    self.assertEqual(json.loads(row[0]), report)
+            for invalid in (dict(data, current_gpu=["x"] * 49),
+                            dict(data, current_browser=["bad\nline"]),
+                            dict(data, arbitrary_field=[])):
+                with self.assertRaises(ValueError):
+                    store_report(invalid, db)
+
     def test_unknown_device_report_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "reports.sqlite3"

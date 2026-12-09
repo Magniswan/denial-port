@@ -607,6 +607,9 @@ func launcherUpdate(e Reply, installed, dir, family string) error {
 }
 
 func run(a []string) error {
+	if len(a) == 4 && a[1] == "snapshot" {
+		return saveDiagnosticSnapshot(a[2], a[3])
+	}
 	if len(a) == 4 && a[1] == "report" {
 		return sendDiagnostics(a[2], a[3])
 	}

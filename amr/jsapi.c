@@ -195,6 +195,12 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
         int lock_fd = open(lock, O_CREAT | O_NOFOLLOW | O_WRONLY, 0600);
         if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB) != 0)
             report_start_failure("075");
+        if (desktop) {
+            char previous[PATH_MAX];
+            if (!append_path(previous, state, "previous-session.log") ||
+                (rename(output, previous) < 0 && errno != ENOENT))
+                _exit(125);
+        }
         int log_fd = open(output, O_CREAT | O_NOFOLLOW | O_TRUNC | O_WRONLY, 0600);
         if (log_fd < 0)
             _exit(125);

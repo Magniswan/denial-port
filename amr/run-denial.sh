@@ -7,6 +7,9 @@ assets=$1
 state=$2
 mode=$3
 runtime=$assets/runtime
+if [ "$mode" = session ]; then
+    . "$assets/diagnostic-runtime.sh"
+fi
 
 test "$(uname -m)" = aarch64 || { echo 'Denial 需要 ARM64'; exit 1; }
 
@@ -80,6 +83,7 @@ mkdir -p "$persist"
 persist=$(cd "$persist" && pwd -P)
 
 if [ "$mode" = desktop ]; then
+    echo 'DENIAL_STAGE stage=runtime_probe'
     probe
     # The firmware system bus reloads its configuration in the original
     # mount namespace. Start UPower before display-session isolates fonts.
@@ -89,6 +93,7 @@ if [ "$mode" = desktop ]; then
         DENIAL_UPOWER_STATE="$persist/services/upower-state" "$upower" start ||
             echo 'UPower 电池服务启动失败，请检查服务日志' >&2
     fi
+    echo 'DENIAL_STAGE stage=display_supervisor'
     exec "$assets/display-session" /bin/sh "$assets/run-denial.sh" "$assets" "$state" session
 fi
 test "$mode" = session
@@ -227,13 +232,12 @@ cleanup_session() {
     cleanup_touch
 }
 touch_owned=0
-trap cleanup_session EXIT
-trap 'exit 143' TERM
-trap 'exit 130' INT
+diagnostic_stage gpu_probe
 if ! probe_gpu; then
     echo 'Mali GPU 检查未通过，无法启动 Denial'
     exit 1
 fi
+diagnostic_stage touch_setup
 setup_touch
 export DENIAL_MOBILE_DEFAULT_FULLSCREEN=${DENIAL_MOBILE_DEFAULT_FULLSCREEN:-1}
 export DENIAL_RESIZE_ON_SCREEN_KEYBOARD=${DENIAL_RESIZE_ON_SCREEN_KEYBOARD:-1}
@@ -249,11 +253,13 @@ if [ "${DENIAL_TOP_DASHBOARD:-0}" = 1 ]; then
 else
     unset DENIAL_TOP_DASHBOARD
 fi
+diagnostic_stage desktop_setup
 setup_desktop_apps
 unset LD_LIBRARY_PATH LD_PRELOAD LIBGL_DRIVERS_PATH __EGL_VENDOR_LIBRARY_FILENAMES LIBGL_ALWAYS_SOFTWARE
 library_path=$assets/mali:$MALI_LIB:$library_path
 preload=$assets/mali/libEGL.so.1:$GPU_SHIM:$DIR/flutter/lib/libmali_egl_getdisplay_compat.so
 
+diagnostic_stage firmware_handoff
 : >"$DENIAL_SESSION_READY"
 while [ ! -f "$DENIAL_SESSION_RELEASED" ]; do sleep 0.1; done
 
@@ -269,6 +275,7 @@ while [ -r "$clients" ] && awk '$4 == "y" { found = 1 } END { exit !found }' "$c
 done
 
 # Validate an atomic commit without changing scanout before opening the desktop.
+diagnostic_stage drm_commit
 if [ -z "${DENIAL_OUTPUT_VIEWPORT:-}" ]; then
     if ! timeout --foreground -k 2 8 "$loader" --inhibit-cache --preload "$preload" --library-path "$library_path" \
         "$denial" --device "$card" --commit-seconds 0 --no-xwayland --no-polkit-agent; then
@@ -280,8 +287,11 @@ set --
 if [ -n "${output_config:-}" ]; then
     set -- --output-config "$output_config"
 fi
+diagnostic_stage session_bus
 start_session_bus
+diagnostic_stage bluetooth_setup
 prepare_bluetooth
+diagnostic_stage audio_setup
 start_audio
 if grep -q 'rockchip,rk3562-orange-v10' /proc/device-tree/compatible &&
     [ -w "$cpu_policy/scaling_governor" ] &&
@@ -304,6 +314,10 @@ if [ -z "${DENIAL_SENSOR_AXIS_DATA:-}" ] && [ -r /sys/kernel/gsensor/axis_data ]
         *) sensor_report_original= ;;
     esac
 fi
+diagnostic_stage compositor
+diagnostic_watch
+compositor_status=0
 "$loader" --inhibit-cache --preload "$preload" --library-path "$library_path" \
     "$denial" --device "$card" --wayland --no-xwayland --no-polkit-agent \
-    --flutter-bundle "$bundle" "$@"
+    --flutter-bundle "$bundle" "$@" || compositor_status=$?
+exit "$compositor_status"

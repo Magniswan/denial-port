@@ -29,7 +29,14 @@
 
 namespace {
 volatile sig_atomic_t stopping = 0;
-void stop_signal(int) { stopping = 1; }
+volatile sig_atomic_t stop_signal_number = 0;
+void stop_signal(int number) { stop_signal_number = number; stopping = 1; }
+int runner_exit_code(pid_t waited, int status) {
+  if (waited <= 0) return 98;
+  if (WIFEXITED(status)) return WEXITSTATUS(status);
+  if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+  return 98;
+}
 long long now_ms() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -105,7 +112,10 @@ void stop_runner(const Process& runner) {
     if (!alive(runner)) { usleep(200000); break; }
     usleep(20000);
   }
-  if (same(runner) && kill(-runner.pid, 0) == 0) kill(-runner.pid, SIGKILL);
+  if (same(runner) && kill(-runner.pid, 0) == 0) {
+    std::fprintf(stderr, "DENIAL_SESSION_RUNNER_KILL pid=%d signal=%d\n", runner.pid, SIGKILL);
+    kill(-runner.pid, SIGKILL);
+  }
 }
 std::string backlight_path() {
   if (const char* path = std::getenv("DENIAL_BACKLIGHT")) return path;
@@ -207,6 +217,7 @@ void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
 
 int main(int argc, char** argv) {
   setvbuf(stderr, nullptr, _IONBF, 0);
+  const long long started = now_ms();
   if (argc < 2) return 2;
   struct utsname machine = {};
   if (uname(&machine) || std::strcmp(machine.machine, "aarch64") ||
@@ -229,7 +240,10 @@ int main(int argc, char** argv) {
     return 93;
   }
   int lock_fd = open("/tmp/flutter-standalone.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-  if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB)) return 94;
+  if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB)) {
+    std::fprintf(stderr, "DENIAL_SESSION_FATAL display_lock errno=%d exit=94\n", errno);
+    return 94;
+  }
   const char* home_path = std::getenv("DENIAL_HOME_DEVICE");
   const char* power_path = std::getenv("DENIAL_POWER_DEVICE");
   int home = home_path ? key_device(home_path, nullptr, KEY_HOME)
@@ -246,15 +260,24 @@ int main(int argc, char** argv) {
     return 95;
   }
   char session_dir[] = "/tmp/denial-session-XXXXXX";
-  if (!mkdtemp(session_dir)) return 96;
+  if (!mkdtemp(session_dir)) {
+    std::fprintf(stderr, "DENIAL_SESSION_FATAL session_directory errno=%d exit=96\n", errno);
+    return 96;
+  }
   const std::string ready = std::string(session_dir) + "/ready";
   const std::string released = std::string(session_dir) + "/released";
   setenv("DENIAL_SESSION_READY", ready.c_str(), 1);
   setenv("DENIAL_SESSION_RELEASED", released.c_str(), 1);
   int recovery_pipe[2];
-  if (pipe2(recovery_pipe, O_CLOEXEC)) return 96;
+  if (pipe2(recovery_pipe, O_CLOEXEC)) {
+    std::fprintf(stderr, "DENIAL_SESSION_FATAL recovery_pipe errno=%d exit=96\n", errno);
+    return 96;
+  }
   pid_t recovery = fork();
-  if (recovery < 0) return 96;
+  if (recovery < 0) {
+    std::fprintf(stderr, "DENIAL_SESSION_FATAL recovery_fork errno=%d exit=96\n", errno);
+    return 96;
+  }
   if (recovery == 0) {
     close(recovery_pipe[1]);
     close(home);
@@ -267,6 +290,7 @@ int main(int argc, char** argv) {
   signal(SIGPIPE, SIG_IGN);
   int power_pipe[2];
   if (pipe2(power_pipe, O_CLOEXEC | O_NONBLOCK)) {
+    std::fprintf(stderr, "DENIAL_SESSION_FATAL power_pipe errno=%d exit=96\n", errno);
     close(recovery_pipe[1]);
     waitpid(recovery, nullptr, 0);
     return 96;
@@ -290,13 +314,18 @@ int main(int argc, char** argv) {
       }
     }
     execv(argv[1], argv + 1);
+    std::fprintf(stderr, "DENIAL_SESSION_FATAL runner_exec errno=%d exit=127\n", errno);
     _exit(127);
   }
   close(power_pipe[0]);
+  const char* reason = runner_pid < 0 ? "runner_fork_failed" : "runner_exit";
   if (runner_pid < 0) stopping = 1;
   if (runner_pid > 0) setpgid(runner_pid, runner_pid);
   Process runner = process(runner_pid);
-  if (write(recovery_pipe[1], &runner, sizeof(runner)) != sizeof(runner)) stopping = 1;
+  if (write(recovery_pipe[1], &runner, sizeof(runner)) != sizeof(runner)) {
+    reason = "recovery_pipe_failed";
+    stopping = 1;
+  }
   bool active = false;
   int touch_events = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
   if (touch_events >= 0) {
@@ -307,6 +336,7 @@ int main(int argc, char** argv) {
   long long deadline = now_ms() + 45000;
   while (!stopping && alive(runner)) {
     if (!active && access(ready.c_str(), F_OK) == 0) {
+      reason = "firmware_handoff_failed";
       // The worker inherits a parent-death signal from the Falcon JSAPI. Once
       // recovery is armed, survive the deliberate exit of that exact parent.
       if (prctl(PR_SET_PDEATHSIG, 0) || !alive(miniapp) || stopping ||
@@ -319,11 +349,15 @@ int main(int argc, char** argv) {
       }
       if (!touch_file(released)) break;
       active = true;
+      reason = "runner_exit";
       touch_checks.note_transition(now_ms());
       std::fprintf(stderr, "DENIAL_SESSION_ACTIVE miniapp=%d guardian=%d runner=%d\n",
                    miniapp.pid, guardian.pid, runner_pid);
     }
-    if (!active && now_ms() > deadline) break;
+    if (!active && now_ms() > deadline) {
+      reason = "startup_timeout";
+      break;
+    }
     if (active && touch_checks.take_due(now_ms())) panel.resume_touch_if_awake();
     // Input wakes poll immediately. Check child liveness less often after handoff.
     int timeout = active ? 1000 : 100;
@@ -334,7 +368,10 @@ int main(int argc, char** argv) {
     struct pollfd inputs[] = {{home, POLLIN, 0}, {power, POLLIN, 0},
                               {touch_events, POLLIN, 0}};
     int count = poll(inputs, 3, timeout);
-    if (count < 0 && errno != EINTR) break;
+    if (count < 0 && errno != EINTR) {
+      reason = "input_poll_failed";
+      break;
+    }
     for (auto& input : inputs) {
       if (input.fd == touch_events) {
         alignas(inotify_event) char events[4096];
@@ -343,12 +380,16 @@ int main(int argc, char** argv) {
         continue;
       }
       if (!input.revents) continue;
-      if (input.revents & (POLLERR | POLLHUP | POLLNVAL)) stopping = 1;
+      if (input.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        reason = "input_device_lost";
+        stopping = 1;
+      }
       struct input_event event;
       while (read(input.fd, &event, sizeof(event)) == sizeof(event)) {
         KeyAction action = session_key_action(event.type, event.code, event.value);
         if (action == KeyAction::Home) {
           std::fprintf(stderr, "DENIAL_SESSION_HOME\n");
+          reason = "home_key";
           stopping = 1;
         } else if (active && input.fd == power && event.type == EV_KEY &&
                    event.code == KEY_POWER && (event.value == 0 || event.value == 1)) {
@@ -358,7 +399,10 @@ int main(int argc, char** argv) {
           do {
             sent = write(power_pipe[1], &key, sizeof(key));
           } while (sent < 0 && errno == EINTR);
-          if (sent != sizeof(key)) stopping = 1;
+          if (sent != sizeof(key)) {
+            reason = "power_pipe_failed";
+            stopping = 1;
+          }
         }
       }
     }
@@ -367,7 +411,18 @@ int main(int argc, char** argv) {
   if (touch_events >= 0) close(touch_events);
   stop_runner(runner);
   int status = 0;
-  if (runner_pid > 0) while (waitpid(runner_pid, &status, 0) < 0 && errno == EINTR) {}
+  pid_t waited = -1;
+  if (runner_pid > 0) {
+    do { waited = waitpid(runner_pid, &status, 0); } while (waited < 0 && errno == EINTR);
+    if (waited < 0) std::fprintf(stderr, "DENIAL_SESSION_WAIT_FAILED errno=%d\n", errno);
+  }
+  if (stop_signal_number) reason = "supervisor_signal";
+  const int runner_code = runner_exit_code(waited, status);
+  std::fprintf(stderr,
+      "DENIAL_SESSION_END reason=%s active=%d runner_exit=%d runner_signal=%d stop_signal=%d elapsed_ms=%lld\n",
+      reason, active ? 1 : 0, runner_code,
+      waited > 0 && WIFSIGNALED(status) ? WTERMSIG(status) : 0,
+      static_cast<int>(stop_signal_number), now_ms() - started);
   close(home);
   close(power);
   close(recovery_pipe[1]);
@@ -376,7 +431,9 @@ int main(int argc, char** argv) {
   unlink(released.c_str());
   rmdir(session_dir);
   close(lock_fd);
-  if (stopping) return 0;
   if (runner_pid < 0) return 97;
-  return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+  if (stop_signal_number) return 128 + stop_signal_number;
+  if (!strcmp(reason, "home_key")) return 0;
+  if (strcmp(reason, "runner_exit")) return 98;
+  return runner_code;
 }
