@@ -265,6 +265,32 @@ else:os.execv(os.environ['TEST_PLANNER'],[os.environ['TEST_PLANNER']]+a[1:])
             assert (desktop / "usr/share/applications/fluffychat.desktop").is_file()
             if check_app_center:
                 assert center("open", "fluffychat").strip() == f"DENIAL_OPEN\tfluffychat.desktop\t{wrapper}"
+        if any(app["part"] == "epiphany" for app in entry["apps"]):
+            if check_app_center:
+                center("install", "epiphany")
+            else:
+                subprocess.run(cmd + ["epiphany"], check=True, env=env)
+            release = (device / "current").resolve()
+            browser = release / "desktop-apps/opt/epiphany"
+            assert os.access(browser / "launch", os.X_OK)
+            assert os.access(release / "desktop-apps/bin/denial-app-epiphany", os.X_OK)
+            assert not (release / "desktop-apps/bin/denial-app-epiphany").is_symlink()
+            assert (browser / "gtk-egl/libEGL.so.1").read_bytes() == (browser / "gtk-egl/libwayland-egl.so.1").read_bytes()
+            assert (browser / "web-egl/libEGL.so.1").is_file()
+            assert (release / "desktop-apps/usr/share/applications/epiphany.desktop").is_file()
+            if check_app_center:
+                browser_data = device / "data/epiphany/test-setting"
+                browser_data.parent.mkdir(parents=True, exist_ok=True)
+                browser_data.write_text("keep")
+                center("remove", "epiphany", offline=True)
+                current = (device / "current").resolve()
+                assert not (current / "desktop-apps/opt/epiphany/launch").exists()
+                assert (current / "pipewire-runtime.sh").is_file()
+                assert browser_data.read_text() == "keep"
+                center("install", "epiphany")
+                assert browser_data.read_text() == "keep"
+                release = (device / "current").resolve()
+            print("PASS: separately installed browser, private EGL bridges and independent launcher", flush=True)
         if check_app_center:
             center("install", "piliplus")
         else:

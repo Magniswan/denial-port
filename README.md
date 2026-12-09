@@ -40,6 +40,8 @@ python tools/compose-release.py rk3562-orange-v10 "$BaseDir/release.json" build/
 - 应用中心按发布清单自动安装依赖。多个应用使用同一版本的组件时共享本地文件。Home 键从 Denial 返回词典笔。
 - Orange 桌面 0.1.46 集成 PipeWire / WirePlumber 蓝牙音频，沿用桌面的音量和输出设备界面。运行库及 AAC / LDAC 插件随基础程序包安装；进入桌面时交接原厂音频服务，并重连进入前的耳机，退出时恢复原厂服务及蓝牙开关状态。[接入与验证记录](docs/bluetooth-audio.md)
 
+0.1.47 目录增加可单独安装和移除的「网页浏览器（测试版）」。它沿用 0.1.46 的 PipeWire 蓝牙链路，浏览器图形兼容库仅随应用安装。[浏览器功能与固件限制](apps/epiphany/README.md)
+
 ## 本地验证
 
 ```sh

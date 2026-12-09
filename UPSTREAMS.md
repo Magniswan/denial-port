@@ -1,6 +1,6 @@
 # 上游项目与署名
 
-Denial 桌面、四个应用及各自的依赖由下列作者和社区开发。词典笔端维护的内容包括 Falcon 安装器、固件接口、窄屏交互和分包配方。感谢上游作者保留源码、构建说明和版本历史，使这些移植可以核对与复现。
+Denial 桌面、应用及各自的依赖由下列作者和社区开发。词典笔端维护的内容包括 Falcon 安装器、固件接口、窄屏交互和分包配方。感谢上游作者保留源码、构建说明和版本历史，使这些移植可以核对与复现。
 
 | 项目与作者 | 用于移植的基线及许可 | 词典笔改动与源码入口 |
 | --- | --- | --- |
@@ -10,6 +10,8 @@ Denial 桌面、四个应用及各自的依赖由下列作者和社区开发。�
 | FluffyChat · Christian Kußowski 与 FluffyChat 贡献者 | 2.11.6，代码 AGPL-3.0-or-later。图标、声音、吉祥物及横幅按 REUSE.toml 中的逐项声明使用。[原仓库与基线](https://github.com/krille-chan/fluffychat/tree/6bad490e63759f45a9ca0c08f4689d519abe72a9) · [素材许可](https://github.com/krille-chan/fluffychat/blob/6bad490e63759f45a9ca0c08f4689d519abe72a9/REUSE.toml) | 窄屏登录与聊天界面、文件选择、通知及 SQLCipher。[词典笔源码](https://github.com/Magniswan/FluffyChat-pen) · [原生依赖与许可收集](tools/build-fluffychat-native.sh) |
 | LocalSend · LocalSend 贡献者 | v1.19.0，Apache-2.0。[原仓库与基线](https://github.com/localsend/localsend/tree/v1.19.0) | 在原版上应用 GTK 渲染、窗口和通知补丁。window_manager 0.5.2 为 MIT，构建时随插件安装其 LICENSE。[LocalSend 构建](tools/build-localsend-aot.sh) · [窗口插件构建](tools/build-localsend-window.sh) · [插件原仓库](https://github.com/leanflutter/window_manager) |
 | YetEaseMusic · Ethan Zou（Gloridust）与贡献者 | v0.2.14，MIT。[原仓库与基线](https://github.com/Gloridust/YetEaseMusic/tree/488ec2d27bea97a421df0114078136a1fe6b66a0) | 构建脚本对锁定提交应用小屏、播放与通知补丁，随包保留原 LICENSE。[构建配方](tools/build-yetease.sh) |
+
+| GNOME Web / Epiphany · GNOME 与 Epiphany 贡献者 | 43.1，GPL-3.0-or-later，保留原版 COPYING 和依赖版权。[原仓库](https://gitlab.gnome.org/GNOME/epiphany) | Flutter 窄屏导航、Orange Mali EGL / GBM 兼容和独立应用分包。[源码与验证范围](apps/epiphany/README.md) · [构建配方](tools/build-epiphany.sh) · [输入锁](apps/epiphany/inputs.sha256) |
 
 ## 运行库、输入和素材
 

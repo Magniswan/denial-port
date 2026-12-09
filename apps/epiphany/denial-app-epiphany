@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+desktop=${DENIAL_PORT_DESKTOP:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}
+bundle=$(CDPATH= cd -- "$desktop/opt/epiphany" && pwd -P)
+exec >>"$XDG_RUNTIME_DIR/denial-app-epiphany.log" 2>&1
+unset LD_LIBRARY_PATH LD_PRELOAD
+exec "$bundle/launch" "$@"
