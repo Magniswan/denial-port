@@ -211,7 +211,6 @@ gpu_runtime_init
 . "$assets/desktop-runtime.sh"
 . "$assets/audio-runtime.sh"
 . "$assets/bluetooth-runtime.sh"
-. "$assets/pipewire-runtime.sh"
 cpu_policy=/sys/devices/system/cpu/cpufreq/policy0
 restore_performance=0
 cleanup_session() {
@@ -222,7 +221,7 @@ cleanup_session() {
         printf '%s\n' "$sensor_report_original" >/sys/kernel/gsensor/report_active || :
     fi
     stop_audio
-    stop_pipewire
+    restore_bluetooth
     stop_session_bus
     cleanup_gpu_modules
     cleanup_touch
@@ -282,19 +281,8 @@ if [ -n "${output_config:-}" ]; then
     set -- --output-config "$output_config"
 fi
 start_session_bus
-bluetooth_journal=${DENIAL_SESSION_RELEASED%/*}/bluetooth
-if ! prepare_bluetooth "$bluetooth_journal"; then
-    echo 'DENIAL_BLUETOOTH could not prepare radio for desktop entry' >&2
-    exit 1
-fi
-if [ -x "$assets/bluetooth-audio/bin/pipewire" ]; then
-    if ! suspend_stock_bluetooth_audio "$bluetooth_journal.bluealsa" || ! start_pipewire; then
-        echo 'DENIAL_AUDIO PipeWire Bluetooth handoff failed' >&2
-        exit 1
-    fi
-else
-    start_audio
-fi
+prepare_bluetooth
+start_audio
 if grep -q 'rockchip,rk3562-orange-v10' /proc/device-tree/compatible &&
     [ -w "$cpu_policy/scaling_governor" ] &&
     [ "$(cat "$cpu_policy/scaling_governor")" = performance ] &&

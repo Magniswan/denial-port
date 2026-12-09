@@ -99,35 +99,3 @@ DEVICES
     test ! -s "$server/modules"
 )
 echo 'Preconnected BlueALSA playback, native takeover and disconnect passed'
-
-# The headset's PCM can become available without any PulseAudio event.
-(
-    mkfifo "$server/pcm-events"
-    exec 8<>"$server/pcm-events"
-    dbus-monitor() { exec cat <&8; }
-    bluealsa-aplay() { cat "$server/bluetooth"; }
-    : >"$server/bluetooth"
-    printf '2 module-bluetooth-discover\n' >"$server/modules"
-    printf '1 speaker\n' >"$server/sinks"
-    echo speaker >"$server/default"
-    eval "$(declare -f pactl | sed '1s/pactl/mock_pactl/')"
-    pactl() {
-        if [[ $1 == load-module && $2 == module-alsa-sink ]]; then
-            printf '3 bluez_sink.denial_02_00_00_00_01_01\n' >>"$server/sinks"
-            echo 3
-        else
-            mock_pactl "$@"
-        fi
-    }
-    trap stop_audio EXIT
-    start_audio
-    sleep .2
-    printf 'hci0: 02:00:00:00:01:01 [Demo Headset], audio-card\n  A2DP (SBC): S16_LE 2 channels 48000 Hz\n' >"$server/bluetooth"
-    printf 'sig\t0\t0\t:1.0\t(null)\t/org/bluealsa\torg.bluealsa.Manager1\tPCMAdded\n' >&8
-    for ((i=0; i<40; i++)); do
-        [[ $(cat "$server/default") != bluez_sink.denial_02_00_00_00_01_01 ]] || exit 0
-        sleep .05
-    done
-    exit 1
-)
-echo 'Delayed BlueALSA PCM appeared without a PulseAudio event'

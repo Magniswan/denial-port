@@ -45,13 +45,6 @@ reload_bus() {
 
 case "${1:-start}" in
     daemon)
-        # The service outlives Falcon and the desktop. Release inherited
-        # descriptors so it cannot retain their launch or display locks.
-        for descriptor in /proc/$$/fd/*; do
-            descriptor=${descriptor##*/}
-            case "$descriptor" in 0|1|2|*[!0-9]*) continue ;; esac
-            eval "exec ${descriptor}>&-"
-        done
         unset LD_PRELOAD LD_AUDIT LD_LIBRARY_PATH
         export UPOWER_CONF_FILE_NAME=$package/etc/UPower/UPower.conf
         export UPOWER_HISTORY_DIR=$state/history

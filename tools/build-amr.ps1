@@ -48,7 +48,6 @@ Copy-Item -LiteralPath "$dist/settings-gpu/libEGL.so.1" -Destination "$program/s
 Copy-Item -LiteralPath "$project/run-denial.sh","$project/fonts.conf","$project/flutter-gpu.sha256","$project/touch-runtime.sh","$project/panel-profile.awk","$project/audio-runtime.sh","$project/bluetooth-runtime.sh","$project/desktop-runtime.sh","$project/desktop-app.sh" -Destination $program -Force
 Copy-Item -LiteralPath "$project/denial-command.sh","$project/pen-hardware.sh","$project/pen-system.sh","$project/pen-wifi.sh" -Destination $program -Force
 Copy-Item -LiteralPath "$project/session-fonts.sh" -Destination $program -Force
-Copy-Item -LiteralPath "$project/pipewire-runtime.sh" -Destination $program -Force
 Copy-Item -LiteralPath $ShellCandidate -Destination "$program/denial-shell-aot.so" -Force
 
 Copy-Item -LiteralPath "$dist/delivery/denial-flutter-engine-source-lock.json" -Destination $program -Force

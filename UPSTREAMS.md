@@ -1,6 +1,6 @@
 # 上游项目与署名
 
-Denial 桌面、应用及各自的依赖由下列作者和社区开发。词典笔端维护的内容包括 Falcon 安装器、固件接口、窄屏交互和分包配方。感谢上游作者保留源码、构建说明和版本历史，使这些移植可以核对与复现。
+Denial 桌面、四个应用及各自的依赖由下列作者和社区开发。词典笔端维护的内容包括 Falcon 安装器、固件接口、窄屏交互和分包配方。感谢上游作者保留源码、构建说明和版本历史，使这些移植可以核对与复现。
 
 | 项目与作者 | 用于移植的基线及许可 | 词典笔改动与源码入口 |
 | --- | --- | --- |
@@ -10,12 +10,10 @@ Denial 桌面、应用及各自的依赖由下列作者和社区开发。词典�
 | FluffyChat · Christian Kußowski 与 FluffyChat 贡献者 | 2.11.6，代码 AGPL-3.0-or-later。图标、声音、吉祥物及横幅按 REUSE.toml 中的逐项声明使用。[原仓库与基线](https://github.com/krille-chan/fluffychat/tree/6bad490e63759f45a9ca0c08f4689d519abe72a9) · [素材许可](https://github.com/krille-chan/fluffychat/blob/6bad490e63759f45a9ca0c08f4689d519abe72a9/REUSE.toml) | 窄屏登录与聊天界面、文件选择、通知及 SQLCipher。[词典笔源码](https://github.com/Magniswan/FluffyChat-pen) · [原生依赖与许可收集](tools/build-fluffychat-native.sh) |
 | LocalSend · LocalSend 贡献者 | v1.19.0，Apache-2.0。[原仓库与基线](https://github.com/localsend/localsend/tree/v1.19.0) | 在原版上应用 GTK 渲染、窗口和通知补丁。window_manager 0.5.2 为 MIT，构建时随插件安装其 LICENSE。[LocalSend 构建](tools/build-localsend-aot.sh) · [窗口插件构建](tools/build-localsend-window.sh) · [插件原仓库](https://github.com/leanflutter/window_manager) |
 | YetEaseMusic · Ethan Zou（Gloridust）与贡献者 | v0.2.14，MIT。[原仓库与基线](https://github.com/Gloridust/YetEaseMusic/tree/488ec2d27bea97a421df0114078136a1fe6b66a0) | 构建脚本对锁定提交应用小屏、播放与通知补丁，随包保留原 LICENSE。[构建配方](tools/build-yetease.sh) |
-| GNOME Web · Epiphany 贡献者 | 43.1，GPL-3.0-or-later，各文件的例外见随包版权声明。[上游源码](https://gitlab.gnome.org/GNOME/epiphany/-/tree/43.1) | Flutter 导航栏接入现有标签页和本地 WebKitGTK 渲染进程，复用 Denial 的 Flutter 与 WebKit 组件。[应用源码](apps/epiphany/) · [构建](tools/build-epiphany.sh) · [分包](tools/stage-epiphany.sh) |
 
 ## 运行库、输入和素材
 
 - Orange 的电池服务使用 Debian Bookworm 的 UPower `0.99.20-2` ARM64 二进制，随包保留 Debian 版权和许可。内核事件适配库用本仓库源码交叉编译。[Debian 对应源码](https://sources.debian.org/src/upower/0.99.20-2/) · [组包脚本](tools/prepare-upower.py) · [事件适配库](tools/upower-kernel-events.c)
-- Orange 的蓝牙音频使用 PipeWire 0.3.65、WirePlumber 0.4.13 和 BlueZ。AAC 插件从 PipeWire 源码构建，使用 FDK AAC 2.0.2。运行库随包携带各自的版权声明。[PipeWire 源码](https://sources.debian.org/src/pipewire/0.3.65-3%2Bdeb12u1/) · [WirePlumber 源码](https://sources.debian.org/src/wireplumber/0.4.13-1/) · [构建配方与版本锁](tools/prepare-bluetooth-audio.py)
 
 - 桌面壳使用 Denial 维护的 Flutter 与 Skia 分支。用于构建应用的 Flutter SDK 为 3.47.9（BSD-3-Clause），具体补丁随应用构建配方走。各自的引擎资源有独立许可。[桌面引擎来源锁](https://github.com/denialwm/denial/blob/0418bb0c4060b495b22e5f7e0ed932202589ba51/prebuilt/flutter-engine/SOURCE_LOCK.json) · [Flutter 应用 SDK](https://github.com/flutter/flutter/tree/c197ca5199e9ee5661e865596c9c07294dfab51c)
 - PiliPlus 使用 LiJianying 等维护的 cnativeapi 0.5.10 和 nativeapi-core（MIT），本地调整构建 hook 的 sysroot。弹幕补丁针对 bggRGjQaUbCoE 派生自 Predidit 的 canvas_danmaku，MIT，基线 `435063d`。[nativeapi](https://github.com/libnativeapi/nativeapi) · [nativeapi-core](https://github.com/libnativeapi/nativeapi-core) · [弹幕分支](https://github.com/bggRGjQaUbCoE/canvas_danmaku/tree/435063d093bdc0dde70616a2c30552411c9e13e0) · [弹幕原仓库](https://github.com/Predidit/canvas_danmaku)

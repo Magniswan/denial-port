@@ -221,27 +221,6 @@ else:os.execv(os.environ['TEST_PLANNER'],[os.environ['TEST_PLANNER']]+a[1:])
             music = release/"desktop-apps/opt/yeteasemusic"
             for kind in ("pcm", "ctl", "conf"):
                 assert (music/"alsa-lib"/f"libasound_module_{kind}_pulse.so").is_file()
-        if any(app["part"] == "epiphany" for app in entry["apps"]):
-            if check_app_center:
-                center("install", "epiphany")
-            else:
-                subprocess.run(cmd + ["epiphany"], check=True, env=env)
-            release = (device / "current").resolve()
-            desktop = release / "desktop-apps"
-            browser = desktop / "opt/epiphany"
-            wrapper = desktop / "bin/denial-app-epiphany"
-            assert wrapper.resolve(strict=True) == release / "desktop-app.sh"
-            for rel in ("lib/libflutter_linux_gtk.so", "data/icudtl.dat"):
-                assert (browser / rel).samefile(release / "components/flutter-gtk-3.47.9" / rel)
-            for file in ("launch", "bin/epiphany", "helpers/WebKitWebProcess", "helpers/ephy-profile-migrator"):
-                assert os.access(browser / file, os.X_OK)
-            assert (desktop / "usr/share/applications/epiphany.desktop").is_file()
-            if check_app_center:
-                assert center("open", "epiphany").strip() == f"DENIAL_OPEN\tepiphany.desktop\t{wrapper}"
-                center("remove", "epiphany")
-                assert not (device / "current/desktop-apps/bin/denial-app-epiphany").exists()
-                assert not (device / "current/desktop-apps/usr/share/applications/epiphany.desktop").exists()
-                center("install", "epiphany")
         if any(app["part"] == "fluffychat" for app in entry["apps"]):
             if check_app_center:
                 center("install", "fluffychat")

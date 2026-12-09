@@ -1,130 +1,44 @@
 #!/bin/sh
 
-bluetooth_power() {
-    dbus-send --system --reply-timeout=1500 --print-reply --dest=org.bluez "$1" \
-        org.freedesktop.DBus.Properties.Get string:org.bluez.Adapter1 string:Powered |
-        awk '$1 == "variant" && $2 == "boolean" { print $3; exit }'
-}
-
-set_bluetooth_power() {
-    dbus-send --system --reply-timeout=1500 --print-reply --dest=org.bluez "$1" \
-        org.freedesktop.DBus.Properties.Set string:org.bluez.Adapter1 string:Powered "variant:boolean:$2" \
-        >/dev/null
-}
-
-prepare_bluetooth() (
-    journal=$1
+# BlueZ controls the adapter. On the Orange BES firmware, its UART must be
+# awake before BlueZ can power the controller up. Keep the board-specific
+# transport handling here, while other adapters use their normal BlueZ path.
+prepare_bluetooth() {
+    bt_switch=
+    [ -c /dev/bes2600 ] || return 0
+    grep -aq 'rockchip,rk3562-orange' /proc/device-tree/compatible || return 0
     command -v dbus-send >/dev/null || return 0
     for adapter in /sys/class/bluetooth/hci[0-9]*; do
         [ -d "$adapter" ] || continue
-        object=/org/bluez/${adapter##*/}
+        bt_object=/org/bluez/${adapter##*/}
         break
     done
-    [ -n "${object:-}" ] || return 0
-    powered=$(bluetooth_power "$object") || return 1
-    case "$powered" in true|false) ;; *) return 1 ;; esac
-
-    switch=
-    blocked=
-    # Leave the BES UART awake so the desktop can power BlueZ on later.
-    if [ "$powered" = false ] && [ -c /dev/bes2600 ]; then
-        for rfkill in /sys/class/rfkill/rfkill*; do
-            [ -r "$rfkill/name" ] && [ "$(cat "$rfkill/name")" = bt_default ] || continue
-            [ -r "$rfkill/type" ] && [ "$(cat "$rfkill/type")" = bluetooth ] || continue
-            [ -w "$rfkill/soft" ] && [ "$(cat "$rfkill/hard")" = 0 ] || continue
-            blocked=$(cat "$rfkill/soft") || return 1
-            case "$blocked" in 0|1) ;; *) return 1 ;; esac
-            switch=$rfkill/soft
-            break
-        done
-    fi
-
-    # The supervisor's recovery process also handles killed session runners.
-    printf '%s\n' "$object" "$powered" "$switch" "$blocked" >"$journal.tmp" &&
-        mv -f "$journal.tmp" "$journal" || return 1
-
-    if [ "$powered" = true ]; then
-        set_bluetooth_power "$object" false || return 1
-    elif [ -n "$switch" ]; then
-        printf '0\n' >"$switch" && printf 'ifname:none cmd:BT_WAKEUP\n' >/dev/bes2600 || return 1
-    fi
-    [ "$(bluetooth_power "$object")" = false ] || return 1
-    echo 'DENIAL_BLUETOOTH radio off for desktop entry'
-)
-
-restore_bluetooth() (
-    [ -f "$1" ] || return 0
-    { IFS= read -r object && IFS= read -r powered &&
-        IFS= read -r switch && IFS= read -r blocked; } <"$1" || return 1
-
-    if [ -f "$1.bluealsa" ]; then
-        # PipeWire has exited. A pending BlueZ Connect can still hold the adapter
-        # busy, including after the client that sent Connect has timed out.
-        resume_stock_bluetooth_audio "$1.bluealsa" || return 1
-    fi
-
-    if [ "$blocked" = 1 ]; then
-        # Restore the firmware's radio block even while BlueZ is still trying
-        # to connect. The kernel block also cancels the in-flight connection.
-        printf 'ifname:none cmd:BT_SLEEP\n' >/dev/bes2600 || :
-        printf '%s\n' "$blocked" >"$switch" || return 1
-    fi
-
-    for attempt in 1 2 3 4 5 6 7 8 9 10; do
-        if [ "$(bluetooth_power "$object")" = "$powered" ]; then
-            rm -f "$1" || return 1
-            echo "DENIAL_BLUETOOTH restored powered=$powered"
-            return 0
+    [ -n "${bt_object:-}" ] || return 0
+    bt_power=$(dbus-send --system --reply-timeout=1500 --print-reply --dest=org.bluez "$bt_object" \
+        org.freedesktop.DBus.Properties.Get string:org.bluez.Adapter1 string:Powered 2>/dev/null |
+        awk '/boolean/ {print $NF; exit}' || :)
+    [ "$bt_power" = false ] || return 0
+    for rfkill in /sys/class/rfkill/rfkill*; do
+        [ -r "$rfkill/name" ] && [ "$(cat "$rfkill/name")" = bt_default ] || continue
+        [ -r "$rfkill/type" ] && [ "$(cat "$rfkill/type")" = bluetooth ] || continue
+        [ -w "$rfkill/soft" ] && [ "$(cat "$rfkill/hard")" = 0 ] || continue
+        bt_previous_block=$(cat "$rfkill/soft")
+        bt_switch=$rfkill/soft
+        if printf '0\n' >"$bt_switch" && printf 'ifname:none cmd:BT_WAKEUP\n' >/dev/bes2600; then
+            echo 'DENIAL_BLUETOOTH BES transport ready for BlueZ'
+        else
+            restore_bluetooth
         fi
-        set_bluetooth_power "$object" "$powered" 2>/dev/null || :
-        sleep 0.5
+        return 0
     done
-    return 1
-)
-
-stock_bluealsa_owner() {
-    dbus-send --system --reply-timeout=1500 --print-reply --dest=org.freedesktop.DBus \
-        /org/freedesktop/DBus org.freedesktop.DBus.GetConnectionUnixProcessID string:org.bluealsa 2>/dev/null |
-        awk '$1 == "uint32" { print $2; exit }'
 }
 
-suspend_stock_bluetooth_audio() (
-    owner=$(stock_bluealsa_owner) || return 1
-    [ -n "$owner" ] || return 0
-    [ "$(readlink "/proc/$owner/exe")" = /usr/bin/bluealsa ] || return 1
-    parent=$(awk '{ print $4 }' "/proc/$owner/stat") || return 1
-    guardian=$(awk '{ print $4 }' "/proc/$parent/stat") || return 1
-    [ "$(readlink "/proc/$guardian/exe")" = /usr/bin/guardian_run ] || return 1
-    tr '\000' '\n' <"/proc/$guardian/cmdline" | grep -Fxq /usr/bin/runBlueAlsa || return 1
-    started=$(awk '{ print $22 }' "/proc/$guardian/stat") || return 1
-    [ -n "$started" ] || return 1
-    printf '%s %s\n' "$guardian" "$started" >"$1.tmp" && mv -f "$1.tmp" "$1" || return 1
-    kill -STOP "$guardian" || return 1
-    [ "$(stock_bluealsa_owner)" = "$owner" ] || return 1
-    kill -TERM "$owner" || return 1
-    for attempt in 1 2 3 4 5 6 7 8 9 10; do
-        [ -n "$(stock_bluealsa_owner)" ] || return 0
-        sleep 0.1
-    done
-    return 1
-)
-
-resume_stock_bluetooth_audio() (
-    [ -f "$1" ] || return 0
-    read -r guardian started <"$1" || return 1
-    if [ "$(awk '{ print $22 }' "/proc/$guardian/stat" 2>/dev/null)" = "$started" ]; then
-        kill -CONT "$guardian" || return 1
-    fi
-    for attempt in 1 2 3 4 5 6 7 8 9 10; do
-        if [ -n "$(stock_bluealsa_owner)" ]; then
-            rm -f "$1"
-            return
-        fi
-        sleep 0.2
-    done
-    return 1
-)
-
-if [ "${DENIAL_BLUETOOTH_RECOVERY:-0}" = 1 ]; then
-    restore_bluetooth "$1"
-fi
+restore_bluetooth() {
+    [ -n "${bt_switch:-}" ] || return 0
+    dbus-send --system --reply-timeout=1500 --print-reply --dest=org.bluez "$bt_object" \
+        org.freedesktop.DBus.Properties.Set string:org.bluez.Adapter1 string:Powered variant:boolean:false \
+        >/dev/null 2>&1 || :
+    printf 'ifname:none cmd:BT_SLEEP\n' >/dev/bes2600 || :
+    printf '%s\n' "$bt_previous_block" >"$bt_switch" || :
+    bt_switch=
+}

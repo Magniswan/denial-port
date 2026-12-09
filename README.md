@@ -38,7 +38,6 @@ python tools/compose-release.py rk3562-orange-v10 "$BaseDir/release.json" build/
 - **AMR 启动器** 首次打开显示「安装框架」。安装后可「进入桌面」或「修复框架」。修复校验已安装组件，复用缓存，保留应用选择和用户数据。
 - **桌面内的「应用中心」** 随桌面基础组件安装。在「应用库」刷新当前机型的服务器目录并安装应用，在「已安装」打开、更新或卸载。安装完成后即可在当前桌面打开应用。
 - 应用中心按发布清单自动安装依赖。多个应用使用同一版本的组件时共享本地文件。Home 键从 Denial 返回词典笔。
-- 网页浏览器使用 GNOME Web 43.1，配有独立 Flutter 地址栏、前进后退和标签页控件。Orange 版通过 Mali EGL 运行网页合成、WebGL 和 Canvas 加速。[浏览器源码](apps/epiphany/) · [设备验证范围](DEVICE_STATUS.md)
 
 ## 本地验证
 

@@ -162,32 +162,19 @@ static Handle display_for(struct wl_display *display) {
     return egl_display;
 }
 
-static Handle gbm_display(void *device, const int *attrs) {
-    Handle (*get)(unsigned, void *, const int *) = (typeof(get))extension("eglGetPlatformDisplayEXT");
-    return get ? get(0x31D7, device, attrs) : NULL;
-}
-
 Handle eglGetDisplay(void *display) { return display_for(display); }
 Handle eglGetPlatformDisplay(unsigned platform, void *display, const intptr_t *attrs) {
-    if (platform == 0x31D7) { // EGL_PLATFORM_GBM_KHR
-        int translated[33];
-        const int *p = narrow(attrs, translated);
-        return attrs && !p ? NULL : gbm_display(display, p);
-    }
+    (void)attrs;
     return platform == 0x31D8 ? display_for(display) : NULL;
 }
 Handle eglGetPlatformDisplayEXT(unsigned platform, void *display, const int *attrs) {
-    if (platform == 0x31D7) return gbm_display(display, attrs);
+    (void)attrs;
     return platform == 0x31D8 ? display_for(display) : NULL;
 }
 const char *eglQueryString(Handle display, int name) {
     const char *(*query)(Handle, int) = symbol("eglQueryString");
-    if (!display && name == 0x3055) {
-        const char *extensions = query ? query(NULL, name) : NULL;
-        if (extensions && strstr(extensions, "EGL_KHR_platform_gbm"))
-            return "EGL_EXT_client_extensions EGL_EXT_platform_base EGL_KHR_platform_wayland EGL_EXT_platform_wayland EGL_KHR_platform_gbm";
+    if (!display && name == 0x3055)
         return "EGL_EXT_client_extensions EGL_EXT_platform_base EGL_KHR_platform_wayland EGL_EXT_platform_wayland";
-    }
     return query ? query(display, name) : NULL;
 }
 
