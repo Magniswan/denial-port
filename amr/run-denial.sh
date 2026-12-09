@@ -71,8 +71,24 @@ if [ -z "$card" ]; then
     exit 1
 fi
 
+persist=${DENIAL_PERSIST_DIR:-$state}
+case "$persist" in
+    /*) ;;
+    *) echo 'DENIAL_PERSIST_DIR requires an absolute device path'; exit 1 ;;
+esac
+mkdir -p "$persist"
+persist=$(cd "$persist" && pwd -P)
+
 if [ "$mode" = desktop ]; then
     probe
+    # The firmware system bus reloads its configuration in the original
+    # mount namespace. Start UPower before display-session isolates fonts.
+    upower=$assets/services/upower-service.sh
+    [ -x "$upower" ] || upower=$persist/services/upower-service.sh
+    if [ -x "$upower" ]; then
+        DENIAL_UPOWER_STATE="$persist/services/upower-state" "$upower" start ||
+            echo 'UPower 电池服务启动失败，请检查服务日志' >&2
+    fi
     exec "$assets/display-session" /bin/sh "$assets/run-denial.sh" "$assets" "$state" session
 fi
 test "$mode" = session
@@ -107,13 +123,6 @@ if [ -x "$assets/deniald" ] && [ -r "$firmware_profile" ]; then
     fi
 fi
 
-persist=${DENIAL_PERSIST_DIR:-$state}
-case "$persist" in
-    /*) ;;
-    *) echo 'DENIAL_PERSIST_DIR requires an absolute device path'; exit 1 ;;
-esac
-mkdir -p "$persist"
-persist=$(cd "$persist" && pwd -P)
 for directory in config data .local/state; do
     if [ "$persist" != "$state" ] && [ -d "$state/$directory" ] && [ ! -e "$persist/$directory" ]; then
         mkdir -p "$(dirname "$persist/$directory")"
@@ -272,12 +281,6 @@ if [ -n "${output_config:-}" ]; then
     set -- --output-config "$output_config"
 fi
 start_session_bus
-if [ -x "$assets/services/upower-service.sh" ]; then
-    export DENIAL_UPOWER_STATE="$persist/services/upower-state"
-    "$assets/services/upower-service.sh" start || echo 'UPower 电池服务启动失败，请检查服务日志'
-elif [ -x "$persist/services/upower-service.sh" ]; then
-    "$persist/services/upower-service.sh" start || echo 'UPower 电池服务启动失败，请检查服务日志'
-fi
 prepare_bluetooth
 start_audio
 if grep -q 'rockchip,rk3562-orange-v10' /proc/device-tree/compatible &&
