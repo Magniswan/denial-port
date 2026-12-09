@@ -216,6 +216,7 @@ gpu_runtime_init
 . "$assets/desktop-runtime.sh"
 . "$assets/audio-runtime.sh"
 . "$assets/bluetooth-runtime.sh"
+. "$assets/pipewire-runtime.sh"
 cpu_policy=/sys/devices/system/cpu/cpufreq/policy0
 restore_performance=0
 cleanup_session() {
@@ -226,7 +227,8 @@ cleanup_session() {
         printf '%s\n' "$sensor_report_original" >/sys/kernel/gsensor/report_active || :
     fi
     stop_audio
-    restore_bluetooth
+    stop_pipewire
+    restore_bluetooth "${bluetooth_journal:-}"
     stop_session_bus
     cleanup_gpu_modules
     cleanup_touch
@@ -290,9 +292,16 @@ fi
 diagnostic_stage session_bus
 start_session_bus
 diagnostic_stage bluetooth_setup
-prepare_bluetooth
+bluetooth_journal=${DENIAL_SESSION_RELEASED%/*}/bluetooth
+prepare_bluetooth "$bluetooth_journal"
 diagnostic_stage audio_setup
-start_audio
+if [ -x "$assets/bluetooth-audio/bin/pipewire" ]; then
+    suspend_stock_bluetooth_audio "$bluetooth_journal.bluealsa"
+    start_pipewire
+else
+    start_audio
+fi
+activate_bluetooth "$bluetooth_journal"
 if grep -q 'rockchip,rk3562-orange-v10' /proc/device-tree/compatible &&
     [ -w "$cpu_policy/scaling_governor" ] &&
     [ "$(cat "$cpu_policy/scaling_governor")" = performance ] &&

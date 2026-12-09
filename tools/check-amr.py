@@ -46,7 +46,7 @@ with zipfile.ZipFile(archive) as amr:
                 raise ValueError(f"Program file checksum differs: {name}")
         for name in ("run-denial.sh", "desktop-runtime.sh", "desktop-app.sh", "denial-command.sh",
                      "pen-hardware.sh", "pen-system.sh", "pen-wifi.sh", "touch-runtime.sh", "audio-runtime.sh",
-                     "bluetooth-runtime.sh", "flutter-gpu.sha256", "panel-profile.awk", "fonts.conf",
+                     "bluetooth-runtime.sh", "pipewire-runtime.sh", "flutter-gpu.sha256", "panel-profile.awk", "fonts.conf",
                      "sources.html", "denial-rk3562-packaging-source.zip",
                      "denial-flutter-engine-source-lock.json", "release.json"):
             if not read(name):

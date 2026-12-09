@@ -45,7 +45,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Settings GPU bridge build failed' }
 Copy-Item -LiteralPath "$dist/settings-gpu/libEGL.so.1" -Destination "$program/settings-gpu/libEGL.so.1" -Force
 # Falcon's asset packer does not preserve symlinks.
 Copy-Item -LiteralPath "$dist/settings-gpu/libEGL.so.1" -Destination "$program/settings-gpu/libwayland-egl.so.1" -Force
-Copy-Item -LiteralPath "$project/run-denial.sh","$project/fonts.conf","$project/flutter-gpu.sha256","$project/touch-runtime.sh","$project/panel-profile.awk","$project/audio-runtime.sh","$project/bluetooth-runtime.sh","$project/desktop-runtime.sh","$project/desktop-app.sh" -Destination $program -Force
+Copy-Item -LiteralPath "$project/run-denial.sh","$project/fonts.conf","$project/flutter-gpu.sha256","$project/touch-runtime.sh","$project/panel-profile.awk","$project/audio-runtime.sh","$project/pipewire-runtime.sh","$project/bluetooth-runtime.sh","$project/desktop-runtime.sh","$project/desktop-app.sh" -Destination $program -Force
 Copy-Item -LiteralPath "$project/denial-command.sh","$project/pen-hardware.sh","$project/pen-system.sh","$project/pen-wifi.sh" -Destination $program -Force
 Copy-Item -LiteralPath "$project/session-fonts.sh" -Destination $program -Force
 Copy-Item -LiteralPath "$project/diagnostic-runtime.sh" -Destination $program -Force

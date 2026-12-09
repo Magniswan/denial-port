@@ -15,6 +15,25 @@ if check_app_center:
     sys.argv.remove("--app-center")
 out = Path(sys.argv[1]).resolve()
 entry = json.loads((out/"release.json").read_bytes())
+
+
+def check_pipewire(release):
+    if not (release / "pipewire-runtime.sh").is_file():
+        return
+    audio = release / "bluetooth-audio"
+    for name in ("pipewire", "wireplumber", "wpctl", "mpris-proxy"):
+        assert os.access(audio / "bin" / name, os.X_OK), name
+    for name in ("libspa-bluez5.so", "libspa-codec-bluez5-aac.so", "libspa-codec-bluez5-ldac.so"):
+        assert (audio / "lib/spa-0.2/bluez5" / name).read_bytes()[:4] == b"\x7fELF", name
+    qemu = root.parent / "downloads/qemu-host/usr/bin/qemu-aarch64"
+    system = release / "runtime/system/usr/lib/aarch64-linux-gnu"
+    for name in ("pipewire", "wireplumber"):
+        subprocess.run([qemu, system / "ld-linux-aarch64.so.1", "--library-path",
+                        f"{audio / 'lib'}:{system}", audio / "bin" / name, "--version"], check=True)
+    assert b'PipeWire Bluetooth active' in (release / "pipewire-runtime.sh").read_bytes()
+    print("PASS: installed PipeWire/WirePlumber ARM64 programs and AAC/LDAC plugins", flush=True)
+
+
 with tempfile.TemporaryDirectory() as temp:
     base = Path(temp)
     device=base/"installed"
@@ -117,6 +136,7 @@ else:os.execv(os.environ['TEST_PLANNER'],[os.environ['TEST_PLANNER']]+a[1:])
     assert (release/"gpu-runtime/gpu/mali/lib/libmali.so.1").is_file()
     assert (release/"gpu-runtime/gpu/modules/5.10.160/bifrost_kbase.ko").is_file()
     assert (device/"config/test").read_text()=="keep"
+    check_pipewire(release)
     if entry.get("apps"):
         optional_components = [p for p in entry["parts"] if p.get("component")]
         def cached(part):
@@ -200,11 +220,18 @@ else:os.execv(os.environ['TEST_PLANNER'],[os.environ['TEST_PLANNER']]+a[1:])
             original = damaged.read_bytes()
             damaged.unlink()
             damaged.write_bytes(b"damaged")
+            codec = release / "bluetooth-audio/lib/spa-0.2/bluez5/libspa-codec-bluez5-aac.so"
+            original_codec = codec.read_bytes() if codec.is_file() else None
+            if original_codec is not None:
+                codec.unlink()
+                codec.write_bytes(b"damaged codec")
             setting = device / "config/test"
             subprocess.run([*framework, "repair", str(legacy)], check=True,
                            env=dict(env, TEST_MANIFEST=str(base / "offline")))
             release = (device / "current").resolve()
             assert (release / "run-denial.sh").read_bytes() == original
+            if original_codec is not None:
+                assert (release / codec.relative_to(damaged.parent)).read_bytes() == original_codec
             assert (release / "desktop-apps/opt/localsend_app/localsend_app").is_file() and setting.read_text() == "keep"
             print("PASS: framework repair recovered a damaged file offline and retained the installed application", flush=True)
         if any(app["part"] == "yeteasemusic" for app in entry["apps"]):
@@ -293,6 +320,7 @@ else:os.execv(os.environ['TEST_PLANNER'],[os.environ['TEST_PLANNER']]+a[1:])
         current = (device / "current").resolve()
         assert current != release and release.exists()
         assert json.loads((device / "manager-status.json").read_bytes())["version"] == upgrade["version"]
+        check_pipewire(current)
         assert all((current / app["executable"]).is_file() for app in entry.get("apps", []))
         if entry.get("apps"):
             assert user_file.read_text() == "keep"

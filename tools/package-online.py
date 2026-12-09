@@ -168,6 +168,9 @@ with tempfile.TemporaryDirectory(prefix="denial-distribution-") as tmp, tempfile
     sources = out/"sources"
     sources.mkdir(exist_ok=True)
     subprocess.run([sys.executable, root/"tools/prepare-upower.py", "--stage", program/"services", "--sources", sources], check=True)
+    compiler = root.parent.parent/"flutter-rk3562/tools/aarch64--glibc--stable-2018.11-1/bin/aarch64-buildroot-linux-gnu-gcc"
+    subprocess.run([sys.executable, root/"tools/prepare-bluetooth-audio.py", "--stage",
+                    program/"bluetooth-audio", "--compiler", compiler], check=True)
     (program/"denial-rk3562-packaging-source.zip").unlink(missing_ok=True)
     for path in program.glob("*.zip"):
         shutil.move(path,sources/path.name)
