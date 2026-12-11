@@ -7,6 +7,7 @@ import subprocess
 import tarfile
 import tempfile
 import urllib.request
+import importlib.util
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +62,10 @@ def stage(out, inputs, compiler):
         with tarfile.open(fetch(PW_SOURCE)) as archive:
             archive.extractall(work, filter='data')
         source = work / 'pipewire-0.3.65/spa'
+        spec = importlib.util.spec_from_file_location('aac_policy', ROOT / 'tools/patch-pipewire-aac.py')
+        policy = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(policy)
+        policy.patch(source)
         codecs = source / 'plugins/bluez5'
         libraries = debs / 'usr/lib' / TRIPLET
         plugin = libraries / 'spa-0.2/bluez5/libspa-codec-bluez5-aac.so'
@@ -104,6 +109,7 @@ def stage(out, inputs, compiler):
         (out / 'sources.tsv').write_text(''.join(
             f'{digest}\t{DEBIAN}{path}\n' for path, digest in packages().items()
         ) + f'{PW_SOURCE[1]}\t{DEBIAN}{PW_SOURCE[0]}\n')
+        shutil.copy2(ROOT / 'tools/patch-pipewire-aac.py', out / 'aac-policy-source.py')
 
 
 if __name__ == '__main__':

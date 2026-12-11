@@ -133,6 +133,77 @@ unload_bluealsa_output() {
     rm -f "$record"
 }
 
+# BlueZ Connected only confirms the device link. HFP or AVRCP can connect while
+# A2DP is still missing, leaving the UI with no headphone output. Recover that
+# partial connection without dropping a working transport or changing routing.
+sync_pipewire_bluetooth_outputs() (
+    command -v bluetoothctl >/dev/null && command -v dbus-send >/dev/null || return 0
+    # No PipeWire card exists yet when only AVRCP/HFP has connected. Enumerate
+    # BlueZ devices rather than relying on the audio object that is missing.
+    devices=$(bluetoothctl devices 2>/dev/null) || return 0
+    ids=$(printf '%s\n' "$devices" | awk '$1 == "Device" {gsub(/:/, "_", $2); print $2}')
+    a2dp_outputs=$(pactl list sinks | awk '
+        /^[[:space:]]*Name:/ {name=$2}
+        /api.bluez5.profile = "a2dp-sink"/ {print name}') || return 0
+    for record in "$audio_dir"/a2dp-*; do
+        [ -f "$record" ] || continue
+        printf '%s\n' "$ids" | grep -Fxq "${record##*/a2dp-}" || rm -f "$record"
+    done
+    for id in $ids; do
+        address=$(printf '%s' "$id" | tr _ :)
+        case "$address" in *[!0-9A-Fa-f:]*|'') continue ;; esac
+        [ "${#address}" = 17 ] || continue
+        record=$audio_dir/a2dp-$id
+        if printf '%s\n' "$a2dp_outputs" | grep -Eq "^bluez_(sink|output)\.$id[.]"; then
+            rm -f "$record"
+            continue
+        fi
+        info=$(bluetoothctl info "$address" 2>/dev/null) || continue
+        if ! printf '%s\n' "$info" | grep -q 'Connected: yes'; then
+            rm -f "$record"
+            continue
+        fi
+        printf '%s\n' "$info" | grep -q '0000110b-0000-1000-8000-00805f9b34fb' || continue
+        # HFP is intentional while a microphone stream is open. Otherwise an
+        # HFP-only fallback must not count as a recovered music/headphone sink.
+        captures=$(pactl list short source-outputs) || continue
+        [ -z "$captures" ] || continue
+        attempts=0
+        last=0
+        now=$(date +%s)
+        if [ -f "$record" ]; then
+            read -r attempts last <"$record" || continue
+        else
+            # A codec switch temporarily removes its sink. Give normal BlueZ
+            # negotiation time to finish before attempting partial recovery.
+            printf '0 %s\n' "$now" >"$record"
+            continue
+        fi
+        [ "$attempts" -lt 3 ] && [ "$((now - last))" -ge 5 ] || continue
+        printf '%s %s\n' "$((attempts + 1))" "$now" >"$record"
+        echo "DENIAL_AUDIO recovering missing A2DP output attempt=$((attempts + 1))"
+        dbus-send --system --reply-timeout=4000 --print-reply --dest=org.bluez \
+            "/org/bluez/hci0/dev_$id" org.bluez.Device1.ConnectProfile \
+            string:0000110b-0000-1000-8000-00805f9b34fb >/dev/null 2>&1 || :
+        captures=$(pactl list short source-outputs) || continue
+        [ -z "$captures" ] || continue
+        # A partial disconnect can leave the card on mSBC/CVSD even after the
+        # media transport reconnects. Restore its highest-priority A2DP codec.
+        profile=$(pactl list cards | awk -v card="bluez_card.$id" '
+            /^[[:space:]]*Name:/ {selected=($2==card)}
+            selected && $1 ~ /^a2dp-sink[^:]*:/ && /priority:/ && !/available: no/ {
+                name=$1; sub(/:$/, "", name)
+                priority=$0; sub(/.*priority: /, "", priority); sub(/,.*/, "", priority)
+                if (priority+0 > best) {best=priority+0; target=name}
+            }
+            selected && /Active Profile:/ {active=$3}
+            END {if (active ~ /^headset-/) print target}') || profile=
+        if [ -n "$profile" ]; then
+            pactl set-card-profile "bluez_card.$id" "$profile" >/dev/null 2>&1 || :
+        fi
+    done
+)
+
 # Track sink IDs as well as names so a reconnect selects the headset again.
 # Changing the default by hand is respected until another headset appears.
 watch_bluetooth_outputs() {
@@ -147,7 +218,12 @@ watch_bluetooth_outputs() {
     done; rm -f "$events"' EXIT
     previous=
     bluealsa=0
-    if command -v bluealsa-aplay >/dev/null && ! pactl info | grep -q PipeWire; then bluealsa=1; fi
+    pipewire=0
+    if pactl info | grep -q PipeWire; then
+        pipewire=1
+    elif command -v bluealsa-aplay >/dev/null; then
+        bluealsa=1
+    fi
     while :; do
         # Keep subscriber failure detectable while also accepting BlueALSA D-Bus events.
         exec 7<>"$events"
@@ -168,6 +244,9 @@ watch_bluetooth_outputs() {
                 if [ "$bluealsa" = 1 ]; then
                     sync_bluealsa_outputs
                     sinks=$(pactl list short sinks) || sinks=
+                elif [ "$pipewire" = 1 ]; then
+                    sync_pipewire_bluetooth_outputs
+                    sinks=$(pactl list short sinks) || sinks=
                 fi
                 outputs=$(printf '%s\n' "$sinks" | awk '$2 ~ /^bluez_(sink|output)\./ { print $1, $2 }')
                 target=$(printf '%s\n' "$outputs" | awk -v old="$previous" 'NF == 2 && !index("\n" old "\n", "\n" $0 "\n") {sink=$2} END {print sink}')
@@ -183,9 +262,17 @@ watch_bluetooth_outputs() {
                     previous=$outputs
                 fi
             fi
-            while IFS= read -r -t 10 event <&7; do
+            # UI queries generate client events continuously. A per-read
+            # timeout would restart for each unrelated event and could starve
+            # the partial-A2DP retry forever. Bound the complete event wait.
+            event_deadline=$(($(date +%s) + 5))
+            while :; do
+                event_wait=$((event_deadline - $(date +%s)))
+                [ "$event_wait" -gt 0 ] || break
+                [ "$event_wait" -le 5 ] || event_wait=5
+                IFS= read -r -t "$event_wait" event <&7 || break
                 case "$event" in
-                    *" on sink #"*|*PCMAdded|*PCMRemoved|*InterfacesAdded|*InterfacesRemoved) break ;;
+                    *" on sink #"*|*" on card #"*|*PCMAdded|*PCMRemoved|*InterfacesAdded|*InterfacesRemoved) break ;;
                 esac
             done
             kill -0 "$subscriber" 2>/dev/null || break

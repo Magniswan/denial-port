@@ -95,6 +95,34 @@ bool pause_process(const Process& p) {
   }
   return false;
 }
+Process firmware_idle_process() {
+  glob_t entries = {};
+  Process idle;
+  if (glob("/proc/[0-9]*", 0, nullptr, &entries) == 0) {
+    for (size_t i = 0; i < entries.gl_pathc; ++i) {
+      const char* name = strrchr(entries.gl_pathv[i], '/');
+      Process candidate = process(std::atoi(name + 1));
+      if (!matches_exe(candidate, "/usr/bin/input-event-daemon") ||
+          !alive(candidate) || stopped(candidate)) continue;
+      // This supervisor is restricted to the Orange firmware. Its idle daemon
+      // otherwise runs hal-screen/freq_adj and powers both radios off after
+      // 1200 seconds, independently of KMS and background audio activity.
+      if (idle.pid > 1) { idle = Process{}; break; }
+      idle = candidate;
+    }
+  }
+  globfree(&entries);
+  return idle;
+}
+void restore_firmware_idle(const Process& idle) {
+  if (!stopped(idle)) return;
+  // Firmware uses USR1 to reload its unchanged configuration and reset idle
+  // accounting. Queue that before CONT so time spent in Denial is not idle
+  // time in the restored stock session.
+  send_signal(idle, SIGUSR1);
+  if (send_signal(idle, SIGCONT))
+    std::fprintf(stderr, "DENIAL_FIRMWARE_IDLE restored pid=%d\n", idle.pid);
+}
 bool wait_dead(const Process& p, int timeout_ms) {
   long long deadline = now_ms() + timeout_ms;
   while (alive(p) && now_ms() < deadline) usleep(20000);
@@ -198,6 +226,7 @@ void recover_bluetooth(const std::string& runner_script, const std::string& jour
 
 
 void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
+             Process firmware_idle,
              const HynitronPanel& panel, int brightness, int lock_fd,
              const std::string& runner_script, const std::string& bluetooth_journal) {
   setsid();
@@ -227,6 +256,7 @@ void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
   }
   if (stopped(guardian)) send_signal(guardian, SIGCONT);
   screen_restore(panel.backlight, brightness);
+  restore_firmware_idle(firmware_idle);
   // Only the stock display owner maintains .screen_state. Denial uses KMS.
   if (read_file("/tmp/.screen_state") == "screen_on=1\n") panel.resume_touch_if_awake();
   std::fprintf(stderr, "DENIAL_SESSION_RESTORED guardian=%d\n", guardian.pid);
@@ -260,6 +290,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "DENIAL_SESSION_FATAL unrecognized miniapp guardian chain\n");
     return 93;
   }
+  const Process firmware_idle = firmware_idle_process();
   int lock_fd = open("/tmp/flutter-standalone.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB)) {
     std::fprintf(stderr, "DENIAL_SESSION_FATAL display_lock errno=%d exit=94\n", errno);
@@ -304,7 +335,7 @@ int main(int argc, char** argv) {
     close(recovery_pipe[1]);
     close(home);
     close(power);
-    recover(recovery_pipe[0], miniapp, wrapper, guardian, panel, brightness, lock_fd,
+    recover(recovery_pipe[0], miniapp, wrapper, guardian, firmware_idle, panel, brightness, lock_fd,
             argc > 2 ? argv[2] : "", bluetooth_journal);
   }
   close(recovery_pipe[0]);
@@ -365,6 +396,7 @@ int main(int argc, char** argv) {
       if (prctl(PR_SET_PDEATHSIG, 0) || !alive(miniapp) || stopping ||
           ioctl(home, EVIOCGRAB, 1) || ioctl(power, EVIOCGRAB, 1) ||
           !pause_process(guardian) || !pause_process(wrapper) ||
+          (firmware_idle.pid > 1 && !pause_process(firmware_idle)) ||
           !send_signal(miniapp, SIGTERM)) break;
       if (!wait_dead(miniapp, 3000)) {
         send_signal(miniapp, SIGKILL);
@@ -376,6 +408,9 @@ int main(int argc, char** argv) {
       touch_checks.note_transition(now_ms());
       std::fprintf(stderr, "DENIAL_SESSION_ACTIVE miniapp=%d guardian=%d runner=%d\n",
                    miniapp.pid, guardian.pid, runner_pid);
+      if (firmware_idle.pid > 1)
+        std::fprintf(stderr, "DENIAL_FIRMWARE_IDLE paused pid=%d; compositor owns display power\n",
+                     firmware_idle.pid);
     }
     if (!active && now_ms() > deadline) {
       reason = "startup_timeout";

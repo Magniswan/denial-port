@@ -45,6 +45,17 @@ reload_bus() {
 
 case "${1:-start}" in
     daemon)
+        # A long-lived service must not retain Falcon's session launch lock.
+        # Keep the lock in the foreground runner/supervisor, which owns it.
+        for descriptor in /proc/$$/fd/*; do
+            target=$(readlink "$descriptor" 2>/dev/null || :)
+            # Leave the shell's script reader alone until exec. In particular,
+            # inherited DRM descriptors also keep the dead miniapp's master.
+            case "$target" in */launch.lock|/dev/dri/*|/dev/input/*) ;; *) continue ;; esac
+            descriptor=${descriptor##*/}
+            case "$descriptor" in ''|*[!0-9]*|0|1|2) continue ;; esac
+            eval "exec $descriptor>&-"
+        done
         unset LD_PRELOAD LD_AUDIT LD_LIBRARY_PATH
         export UPOWER_CONF_FILE_NAME=$package/etc/UPower/UPower.conf
         export UPOWER_HISTORY_DIR=$state/history

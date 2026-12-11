@@ -67,6 +67,13 @@ start_pipewire() {
 }
 
 pipewire_command() (
+    # Orange/FreeBuds can reconnect at 44.1 kHz with audible static. Restrict
+    # AAC endpoint capabilities as well as local selection; 0 opts out.
+    if [ -z "${DENIAL_BLUETOOTH_AAC_RATE+x}" ] &&
+        grep -q 'rockchip,rk3562-orange-v10' /proc/device-tree/compatible; then
+        DENIAL_BLUETOOTH_AAC_RATE=48000
+    fi
+    export DENIAL_BLUETOOTH_AAC_RATE
     export XDG_RUNTIME_DIR=$pipewire_dir PIPEWIRE_RUNTIME_DIR=$pipewire_dir
     export PIPEWIRE_CONFIG_DIR=$pipewire_root/share/pipewire
     export PIPEWIRE_MODULE_DIR=$pipewire_root/lib/pipewire-0.3
