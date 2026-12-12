@@ -44,6 +44,21 @@
 | DRM | `card0-DSI-1` 模式 `480x960`；另有 `card1`、`renderD128/129` | 与 Orange 的 DRM 480×960 一致 |
 | 触控与按键 | `fts_ts`（`event1`）、`rk805 pwrkey`、`adc-keys`、`Typec_Headphone` | 触控控制器与 Orange 同名 |
 | 运行时 | `/usr/lib/libquickjs.so` 636808 字节；`/usr/bin/miniapp`、`miniapp_cli` | 同族 Falcon 运行时 |
+| 安装根 | `/userdisk` 53G，已用 5.8G，可用 44G，可写；`/userdisk/denial` 已存在 | 容量足够 |
 | 音频 | 固件常驻 `bluealsa --profile=a2dp-source`，存在 `pcmC0D0p/c` | **待确认**与 Orange 0.1.46 起的 PipeWire/WirePlumber 是否冲突 |
+
+### 启动器在本机的实测表现
+
+本机已安装并运行启动器 0.1.35，它正确定位到自身板型与内核：
+
+```text
+{"arch":"aarch64","board":"rockchip,rk3562-melon-v10","kernel":"5.10.160","launcher":"0.1.35", ...}
+正在连接应用目录
+此机型暂无适配版本（rockchip,rk3562-melon-v10，内核 5.10.160）
+```
+
+由此可确认两点：`falcon-aarch64-glibc` 启动器在本板可以加载并运行，设备上报字段
+正确；提示「暂无适配版本」的原因是目录里没有该 compatible 的 profile，而不是
+ABI 或硬件不兼容。登记本 profile 后，服务端即可按 `compatible` 精确匹配该机型。
 
 下一项验收按上表右列执行；在写入「真机通过」前，本机型只作为目录登记，不进入在线发布。
