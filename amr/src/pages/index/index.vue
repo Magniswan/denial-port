@@ -23,12 +23,15 @@
       <div class="brand">
         <div :class="assist.state === 'closed' || assistError ? 'warning' : 'accent'"></div>
         <text class="detail-title">{{ assistTitle }}</text>
-        <text v-if="assist.state === 'waiting' && !assistError && seconds > 0" class="digits">{{ assist.code }}</text>
+        <text v-if="assist.code && !assistError && seconds > 0" class="digits">{{ assist.code }}</text>
       </div>
       <text class="explain">{{ assistText }}</text>
       <div :class="compact ? 'actions column' : 'actions'">
-        <div v-if="!ending" class="button secondary" @click="endAssist"><text class="secondary-text">{{ assist.state === 'closed' ? '返回' : assist.state === 'pending' ? '拒绝并断开' : '结束协助' }}</text></div>
+        <div v-if="!ending" class="button secondary" @click="endAssist"><text class="secondary-text">{{ assist.state === 'closed' ? '返回' : assist.state === 'pending' ? '拒绝并撤销' : assist.state === 'revoking' ? '重试撤销' : '撤销授权' }}</text></div>
+        <div v-if="!busy && (assist.state === 'waiting' || assist.state === 'ready' || assist.state === 'paused')" class="button support" @click="leaveAssist"><text class="secondary-text">保留授权并返回</text></div>
+        <div v-if="!busy && assist.state === 'revoking'" class="button secondary" @click="leaveRevocation"><text class="secondary-text">稍后重试</text></div>
         <div v-if="!busy && assistError" class="button primary" @click="run('assist-poll')"><text class="primary-text">重试</text></div>
+        <div v-if="!busy && !assistError && assist.state === 'closed'" class="button support" @click="nextDuration"><text class="secondary-text">授权 {{ durationLabel }} ›</text></div>
         <div v-if="!busy && !assistError && assist.state === 'closed'" class="button primary" @click="run('assist-open')"><text class="primary-text">同意上传并生成配对码</text></div>
         <div v-if="!busy && !assistError && assist.state === 'pending' && seconds > 0" class="button primary" @click="allowAssist"><text class="primary-text">允许本次读取</text></div>
       </div>
@@ -46,13 +49,8 @@
           </div>
           <div :class="compact ? 'actions column' : 'actions'">
             <div v-if="available" class="button support" @click="run('assist-local')"><text class="secondary-text">生成本机适配报告</text></div>
-            <div v-if="available" class="button secondary" @click="show('welcome')"><text class="secondary-text">启动偏好</text></div>
             <div v-if="available && installed" class="button secondary" @click="repair"><text class="secondary-text">修复框架</text></div>
           </div>
-        </div>
-        <div v-if="view === 'welcome'">
-          <text class="body">重启后首次打开启动器时显示协助确认页。仍需手动配对并逐项授权。</text>
-          <text class="hint">{{ startupHint }}</text>
         </div>
         <div v-if="view === 'history' && note">
           <text class="summary">{{ note.component === 'launcher' ? '启动器' : '框架' }} {{ note.version }} · {{ noteIndex + 1 }}/{{ notes.length }}</text>
@@ -73,7 +71,6 @@
       </scroller>
       <div :class="compact ? 'actions column' : 'actions'">
         <div v-if="available || operation === 'history' || operation === 'storage'" class="button secondary" @click="back"><text class="secondary-text">{{ view === 'confirm' ? '取消' : '返回' }}</text></div>
-        <div v-if="view === 'welcome' && !busy && welcome !== 'unavailable'" class="button primary" @click="run(welcome === 'off' ? 'welcome-on' : 'welcome-off')"><text class="primary-text">{{ welcome === 'off' ? '开启首次提示' : '关闭首次提示' }}</text></div>
         <div v-if="view === 'history' && noteIndex > 0" class="button secondary" @click="noteIndex--"><text class="secondary-text">上一条</text></div>
         <div v-if="view === 'history' && noteIndex + 1 < notes.length" class="button secondary" @click="noteIndex++"><text class="secondary-text">下一条</text></div>
         <div v-if="view === 'history' && !busy" class="button secondary" @click="run('history')"><text class="secondary-text">刷新</text></div>

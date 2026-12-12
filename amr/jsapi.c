@@ -144,10 +144,11 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
         memcpy(approved, mode, 30);
     const char *operation = !strcmp(mode, "status") ? "status" :
                             !strcmp(mode, "check") ? "check" :
-                            !strcmp(mode, "welcome-on") ? "welcome-on" :
-                            !strcmp(mode, "welcome-off") ? "welcome-off" :
-                            !strcmp(mode, "welcome-seen") ? "welcome-seen" :
-                            !strcmp(mode, "assist-open") ? "assist-open" :
+                            !strcmp(mode, "assist-open-900") ? "assist-open-900" :
+                            !strcmp(mode, "assist-open-3600") ? "assist-open-3600" :
+                            !strcmp(mode, "assist-open-14400") ? "assist-open-14400" :
+                            !strcmp(mode, "assist-open-43200") ? "assist-open-43200" :
+                            !strcmp(mode, "assist-open-86400") ? "assist-open-86400" :
                             !strcmp(mode, "assist-close") ? "assist-close" :
                             approved[0] ? approved :
                             !strcmp(mode, "assist-local") ? "assist-local" :

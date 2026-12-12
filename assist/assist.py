@@ -69,19 +69,29 @@ def admin(db, op, target, task, now):
     if op == "history":
         return [{**dict(r), "result": json.loads(r["result"]) if r["result"] else None}
                 for r in db.execute("SELECT * FROM events WHERE session=? ORDER BY rowid", (target,))]
-    if op == "pair":
+    if op in ("pair", "connect", "disconnect"):
         require(re.fullmatch("[0-9]{4}", target))
         require(db.execute("SELECT count(*) FROM attempts").fetchone()[0] < 8)
-        db.execute("INSERT INTO attempts VALUES(?)", (now,))
-        s = db.execute("SELECT * FROM sessions WHERE code=? AND state='waiting'", (target,)).fetchone()
-        if not s:  # Commit failed attempts as well.
+        s = db.execute("SELECT * FROM sessions WHERE code=? AND state!='closed'", (target,)).fetchone()
+        if not s:
+            db.execute("INSERT INTO attempts VALUES(?)", (now,))
             return {"error": "配对码无效或已失效"}
+        if op == "disconnect":
+            require(s["state"] != "waiting")
+            # Cancel pending requests. Keep the original code and hard deadline.
+            db.execute("UPDATE sessions SET state='paused',task='report',job=id WHERE id=?", (s["id"],))
+            if s["state"] != "paused":
+                event(db, s, now, "owner", "disconnect")
+            return {"id": s["id"], "state":"paused", "expires":s["expires"]}
+        if op == "connect":
+            task = "report"
+        op = "pair"
     else:
         s = db.execute("SELECT * FROM sessions WHERE id=? AND state NOT IN ('waiting','closed')",
                        (target,)).fetchone()
         require(s)
     if op == "close":
-        db.execute("UPDATE sessions SET state='closed', keyhash=NULL, expires=? WHERE id=?", (now, s["id"]))
+        db.execute("UPDATE sessions SET state='closed', code=NULL, keyhash=NULL, expires=? WHERE id=?", (now, s["id"]))
         event(db, s, now, "owner", "close")
         return {"closed": s["id"]}
     require(task in TASKS and (op == "pair" or op == "request" and s["state"] == "ready"))
@@ -92,6 +102,13 @@ def admin(db, op, target, task, now):
             # Consume exactly the snapshot voluntarily shared before the code
             # appeared. Pairing cannot trigger a new collection on the device.
             require(task == "report")
+            if db.execute("SELECT 1 FROM events WHERE session=? AND action='duration'", (s["id"],)).fetchone():
+                if s["state"] in ("waiting", "paused"):
+                    db.execute("UPDATE sessions SET state='ready',task='report',job=id WHERE id=?", (s["id"],))
+                connected = db.execute("SELECT * FROM sessions WHERE id=?", (s["id"],)).fetchone()
+                event(db, connected, now, "owner", "pair" if s["state"]=="waiting" else "reconnect")
+                return {"id": s["id"], "state": connected["state"], "expires":s["expires"],
+                        "task":"report", "result":json.loads(shared["result"])}
             db.execute("UPDATE sessions SET code=NULL,state='ready',expires=?,task='report',job=id WHERE id=?",
                        (now+1800, s["id"]))
             s = db.execute("SELECT * FROM sessions WHERE id=?", (s["id"],)).fetchone()
@@ -99,8 +116,8 @@ def admin(db, op, target, task, now):
             return {"id": s["id"], "task": "report", "state": "ready", "result": json.loads(shared["result"])}
     require(s["seen"] >= now-60)
     job = secrets.token_hex(8)
-    db.execute("UPDATE sessions SET code=NULL,state='pending',task=?,job=? WHERE id=?",
-               (task, job, s["id"]))
+    db.execute("UPDATE sessions SET code=?,state='pending',task=?,job=? WHERE id=?",
+               (None if op == "pair" else s["code"], task, job, s["id"]))
     s = db.execute("SELECT * FROM sessions WHERE id=?", (s["id"],)).fetchone()
     event(db, s, now, "owner", op)
     return {"id": s["id"], "task": task, "verify": job[:6], "state": "pending"}
@@ -126,20 +143,27 @@ def device(db, body, now):
     digest = hashlib.sha256(key.encode()).hexdigest()
     op = body.get("op")
     s = db.execute("SELECT * FROM sessions WHERE keyhash=?", (digest,)).fetchone()
-    if op in ("open", "share"):
+    if op in ("open", "share", "timed-share"):
+        duration = 300
+        if op == "timed-share":
+            duration = body.get("duration")
+            require(type(duration) is int and duration in (900, 3600, 14400, 43200, 86400))
         require(not s)
         used = {r[0] for r in db.execute("SELECT code FROM sessions WHERE code IS NOT NULL")}
         require(len(used) < 500)
         code = secrets.choice([f"{i:04}" for i in range(10000) if f"{i:04}" not in used])
         sid = secrets.token_hex(8)
         db.execute("INSERT INTO sessions VALUES(?,?,?,'waiting',?,?,'','')",
-                   (sid, digest, code, now+300, now))
-        if op == "share":
+                   (sid, digest, code, now+duration, now))
+        if op == "timed-share":
+            db.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?)",
+                       (sid, now, "device", "duration", "report", sid, json.dumps({"seconds":duration})))
+        if op in ("share", "timed-share"):
             result = validated_result(body)
             # Waiting sessions and their events are removed together on expiry/cancel.
             db.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?)",
                        (sid, now, "device", "share", "report", sid, json.dumps(result, ensure_ascii=True)))
-        return dict(id=sid, code=code, state="waiting", ttl=300)
+        return dict(id=sid, code=code, state="waiting", ttl=duration)
     if not s:
         return {"state": "closed"}
     sid = s["id"]
@@ -219,10 +243,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", default=DB)
     sub = parser.add_subparsers(dest="op", required=True)
-    for op in ("serve", "list", "pair", "request", "history", "close"):
+    for op in ("serve", "list", "pair", "connect", "disconnect", "request", "history", "close"):
         cmd = sub.add_parser(op)
         if op not in ("list", "serve"):
-            cmd.add_argument("target", metavar="CODE" if op == "pair" else "ID")
+            cmd.add_argument("target", metavar="CODE" if op in ("pair","connect","disconnect") else "ID")
         if op in ("pair", "request"):
             cmd.add_argument("task", choices=TASKS, nargs="?", default="report")
     args = parser.parse_args()

@@ -142,7 +142,10 @@ for (let round = 0; round < 2; round++) {
   details = { state: 'closed' }
   finish(support)
   assert.match(support.assistText, /隐私/)
+  assert.equal(support.durationLabel, round ? '4 小时' : '1 小时')
+  if (!round) support.nextDuration()
   support.run('assist-open')
+  assert.equal(calls.at(-1)[2], 'assist-open-14400')
   details = { state: 'waiting', ttl: 300, code: '0081' }
   finish(support)
   assert.equal(support.assist.code, '0081')
@@ -187,21 +190,22 @@ for (const [width, height] of [[960,266], [266,960], [640,480], [800,200]]) {
 }
 console.log('PASS: unknown board, two assistance sessions, lifecycle, rejection, job binding, offline report and layout geometry')
 
-device = { state: 'missing', welcome: 'due', startup: 'occupied' }
+
+device = { state: 'missing', assist: 'active', welcome: 'due' }
 const afterBoot = mount()
 finish(afterBoot)
-assert.equal(calls.at(-1)[2], 'welcome-seen')
-assert.match(afterBoot.startupHint, /占用/)
+assert.equal(calls.at(-1)[2], 'check')
 finish(afterBoot)
-assert.equal(calls.at(-1)[2], 'assist-poll')
-details = {state:'closed'}
+assert.equal(afterBoot.view, 'home')
+assert.doesNotMatch(read('../amr/src/pages/index/index.vue'), /启动偏好|开机自动/)
+afterBoot.enterAssist()
+details = { state:'paused', code:'0081', ttl:3600 }
 finish(afterBoot)
-assert.equal(afterBoot.view, 'assist')
-assert.equal(afterBoot.assistActive, false)
-afterBoot.endAssist()
-afterBoot.show('welcome')
-afterBoot.run('welcome-off')
-finish(afterBoot)
-assert.equal(afterBoot.welcome, 'off')
+assert.equal(afterBoot.assist.code, '0081')
+assert.match(afterBoot.assistTitle,/断开/)
+assert.match(afterBoot.timeLeft,/1 小时/)
+afterBoot.leaveAssist()
+assert.equal(afterBoot.view, 'home')
+assert.equal(afterBoot.assistActive, true)
 assert.equal(timers.size, 0)
-console.log('PASS: first launch after reboot stops at warning without opening a session')
+console.log('PASS: no automatic assistance on startup, explicit navigation preserves authorization')

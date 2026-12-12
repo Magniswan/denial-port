@@ -204,9 +204,6 @@ func uninstall(root string, purge bool) error {
 		}
 		break
 	}
-	if err := updateWelcome(root, "welcome-off", ""); err != nil {
-		return err
-	}
 	for _, path := range targets {
 		if err := os.RemoveAll(path); err != nil {
 			return err
@@ -304,70 +301,9 @@ func applyLauncher(root, script, filename string) error {
 	return nil
 }
 
-// The shortcut is evaluated only when the owner opens the launcher. No
-// firmware files are changed. A boot change invalidates prior approvals.
-func startupCompatibility(board, kernel, initPath, slot string) string {
-	if board != "rockchip,rk3562-orange-v10" || kernel != "5.10.160" {
-		return "unknown"
-	}
-	info, err := os.Lstat(initPath)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 65536 {
-		return "unknown"
-	}
-	script, err := os.ReadFile(initPath)
-	if err != nil || sum(script) != "ff627473ef7bdb2804c896419e3ded6e5d39ec1172ac73c1fdc195f588c38d9f" {
-		return "unknown"
-	}
-	if info, err := os.Lstat(filepath.Dir(slot)); !os.IsNotExist(err) && (err != nil || !info.IsDir()) {
-		return "occupied"
-	}
-	if _, err := os.Lstat(slot); !os.IsNotExist(err) {
-		return "occupied"
-	}
-	return "recognized"
-}
-
-func welcomeState(root, boot string) string {
-	if boot == "" {
-		return "unavailable"
-	}
-	data, _, err := diagnosticRead(filepath.Join(root, "assist-welcome.json"), 512)
-	if os.IsNotExist(err) {
-		return "off"
-	}
-	var previous string
-	if err != nil || json.Unmarshal(data, &previous) != nil {
-		return "unavailable"
-	}
-	if previous == sum([]byte(boot)) {
-		return "on"
-	}
-	return "due"
-}
-
-func updateWelcome(root, op, boot string) error {
-	if _, err := managedRoot(root); err != nil {
-		return err
-	}
-	path := filepath.Join(root, "assist-welcome.json")
-	if op == "welcome-off" {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
-	state := welcomeState(root, boot)
-	if state == "unavailable" || (op == "welcome-seen" && state != "due") {
-		return errors.New("无法保存启动偏好")
-	}
-	return assistWrite(path, sum([]byte(boot)))
-}
-
 func manage(a []string) (bool, error) {
 	if len(a) == 3 {
 		switch a[1] {
-		case "welcome-on", "welcome-off", "welcome-seen":
-			return true, updateWelcome(a[2], a[1], probeText("/proc/sys/kernel/random/boot_id"))
 		case "storage":
 			result, err := storage(a[2])
 			if err != nil {

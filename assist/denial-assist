@@ -3,6 +3,6 @@
 set -eu
 test -f /var/lib/denial-assist/sessions.db || { echo '协助服务尚未初始化' >&2; exit 1; }
 case "${1:-}" in
-    list|pair|request|history|close) exec /usr/bin/python3 -IB /opt/denial-assist/current/assist.py "$@" ;;
-    *) echo 'denial-assist list | pair CODE [hardware|logs|report] | request ID TASK | history ID | close ID' >&2; exit 2 ;;
+    list|pair|connect|disconnect|request|history|close) exec /usr/bin/python3 -IB /opt/denial-assist/current/assist.py "$@" ;;
+    *) echo 'denial-assist list | connect CODE | disconnect CODE | pair CODE [report] | request ID TASK | history ID | close ID' >&2; exit 2 ;;
 esac

@@ -2,9 +2,9 @@ import { start, poll, cancel, log, statusResult, detailsResult } from 'denial_po
 import { displayLayout } from '../../layout.js'
 import fallbackNotes from '../../changelog.json'
 
+const durations = [900, 3600, 14400, 43200, 86400]
 const tasks = { hardware: '硬件与驱动信息', logs: '近期错误摘要', report: '适配报告（硬件及近期错误摘要）' }
 const actions = {
-  'welcome-on': '正在保存', 'welcome-off': '正在关闭', 'welcome-seen': '正在打开协助说明',
   'assist-local': '正在生成本机报告', 'assist-poll': '正在读取协助状态', 'assist-open': '正在生成并上传报告',
   'assist-allow': '正在提交授权', 'assist-close': '正在结束协助', status: '读取框架状态', install: '正在安装框架', repair: '正在修复框架', desktop: '正在进入桌面',
   check: '正在检查更新', report: '正在上报诊断', launcher: '正在更新启动器',
@@ -15,33 +15,34 @@ const stages = { check: '检查组件', connect: '连接服务器', resume: '继
 export default {
   data() {
     const layout = displayLayout()
-    return { compact: layout.compact, welcome: 'off', startup: 'unknown', assist: { state: 'closed' }, assistActive: false, assistTimer: null, hidden: false,
+    return { compact: layout.compact, durationIndex: 1, assist: { state: 'closed' }, assistActive: false, assistTimer: null, hidden: false,
       assistError: '', seconds: 0, refreshIn: 0, ending: false, state: '', version: '', launcherVersion: '', message: '',
       detailWidth: (layout.viewport || 750) - 56, detailHeight: Math.max(70, (layout.height || 200) - (layout.compact ? 260 : 112)),
       view: 'home', notes: fallbackNotes, noteIndex: 0, space: null, clearData: false, notice: '',
       operation: '', busy: false, stopping: false, openOnReady: false, checked: false, queued: '', percent: null, timer: null }
   },
   computed: {
-    startupHint() {
-      if (this.startup === 'occupied') return '固件开机入口已被占用，保留已有设置。'
-      if (this.startup === 'recognized') return '已识别 Orange V10 固件，保留系统启动设置。'
-      return '当前固件的系统自启能力未验证。'
+    durationLabel() { return ['15 分钟', '1 小时', '4 小时', '12 小时', '24 小时'][this.durationIndex] },
+    timeLeft() {
+      const minutes = Math.ceil(this.seconds / 60)
+      if (this.seconds < 60) return this.seconds + ' 秒'
+      return (minutes >= 60 ? Math.floor(minutes / 60) + ' 小时 ' : '') + (minutes % 60 ? minutes % 60 + ' 分钟' : '')
     },
     assistTitle() {
       if (this.ending) return '正在结束协助'
       if (this.busy && this.operation === 'assist-open') return '正在生成并上传报告'
       if (this.assistError) return '连接中断'
-      return { closed: '分享本次适配报告？', waiting: '等待管理员配对', pending: '管理员申请读取', sending: '已授权 · 正在上传', ready: '已提交 · 等待新请求', failed: '上传未确认' }[this.assist.state]
+      return { closed: '分享本次适配报告？', waiting: '等待管理员配对', pending: '管理员申请读取', sending: '已授权 · 正在上传', ready: '已连接', paused: '管理员已断开', revoking: '待联网撤销', failed: '上传未确认' }[this.assist.state]
     },
     assistText() {
       if (this.assistError) return this.assistError
       const a = this.assist
-      if (a.state === 'waiting') return '管理员凭码可查看本次报告 · 剩余 ' + this.seconds + ' 秒'
+      if (a.state === 'revoking') return '本机已停止。请保持此页联网重试，服务器确认前原码仍有效，最多剩余 ' + this.timeLeft
+      if (a.state === 'waiting' || a.state === 'ready' || a.state === 'paused') return (a.code ? '原码可重复查看本次报告' : '旧版会话') + ' · 剩余 ' + this.timeLeft
       if (a.state === 'pending') return tasks[a.task] + ' · 请与对方核对 ' + a.job.slice(0, 6)
       if (a.state === 'sending') return '退出启动器后仍会完成本次任务。结束协助可撤销后续上传。'
-      if (a.state === 'ready') return '本次配对剩余 ' + Math.ceil(this.seconds / 60) + ' 分钟。新的请求仍需确认。'
       if (a.state === 'failed') return '网络异常或任务中断，请结束后重新配对。'
-      return '硬件和错误摘要可能含隐私。确认即上传，管理员凭码查看。5 分钟未配对即失效，配对后保留 90 天，笔上定期清理。'
+      return '硬件和错误摘要可能含隐私。确认即上传，授权期内管理员可凭码反复查看。配对后记录保留 90 天。'
     },
     installed() { return this.state === 'installed' || this.state === 'legacy' },
     primaryMode() { return this.installed ? 'desktop' : this.state === 'repair' ? 'repair' : this.state === 'missing' ? 'install' : 'status' },
@@ -53,7 +54,7 @@ export default {
     transfer() { return this.operation === 'install' || this.operation === 'repair' || this.operation === 'launcher' },
     available() { return !this.busy || this.operation === 'check' },
     note() { return this.notes[this.noteIndex] || null },
-    heading() { return { welcome: '启动偏好', more: '更多', history: '更新日志', storage: '空间占用', uninstall: '卸载 Denial', confirm: '确认卸载' }[this.view] || 'Denial 桌面' },
+    heading() { return { more: '更多', history: '更新日志', storage: '空间占用', uninstall: '卸载 Denial', confirm: '确认卸载' }[this.view] || 'Denial 桌面' },
     spaceSummary() {
       if (!this.space) return ''
       return '已占用 ' + this.size(this.space.used) + ' · 保留数据卸载可释放约 ' + this.size(this.space.reclaimable)
@@ -69,6 +70,7 @@ export default {
       this.view = 'home'
       this.run('repair')
     },
+    nextDuration() { this.durationIndex = (this.durationIndex + 1) % durations.length },
     enterAssist() {
       if (!this.available) return
       this.view = 'assist'
@@ -80,6 +82,18 @@ export default {
       if (this.view !== 'assist' || this.busy || this.ending || this.assistError ||
           this.assist.state !== 'pending' || this.seconds <= 0 || !tasks[this.assist.task]) return
       this.run('assist-allow')
+    },
+    leaveAssist() {
+      if (this.busy || !['waiting', 'paused', 'ready'].includes(this.assist.state)) return
+      this.stopAssistTimer()
+      this.view = 'home'
+      this.message = '已保留授权，再次进入远程协助可查看配对码或撤销'
+    },
+    leaveRevocation() {
+      if (this.busy || this.assist.state !== 'revoking') return
+      this.stopAssistTimer()
+      this.view = 'home'
+      this.message = '待联网撤销，原码可能仍有效，请重新进入协助页重试'
     },
     endAssist() {
       if (this.view !== 'assist' || this.ending) return
@@ -124,9 +138,9 @@ export default {
         this.assist = state
         this.assistActive = state.state !== 'closed'
         this.seconds = state.ttl || 0
-        if (this.operation === 'assist-close') {
+        if (this.operation === 'assist-close' && state.state === 'closed') {
           this.view = 'home'
-          this.message = '本机协助已关闭，离线时未用的配对码最多 5 分钟失效'
+          this.message = '远程协助已关闭'
         }
       } catch (error) { this.assistError = String(error.message || error) }
       this.watchAssist()
@@ -139,7 +153,6 @@ export default {
       if (!this.available) return
       this.view = view
       this.notice = ''
-      if (view === 'welcome') this.message = ''
       if (view === 'history') { this.noteIndex = 0; this.run('history') }
       if (view === 'storage' || view === 'uninstall') { this.space = null; this.run('storage') }
     },
@@ -169,7 +182,8 @@ export default {
       this.percent = null
       if (!mode.startsWith('assist-') || mode === 'assist-local') this.message = actions[mode]
       try {
-        const action = mode === 'assist-allow' ? mode + '-' + this.assist.job : mode
+        const action = mode === 'assist-allow' ? mode + '-' + this.assist.job :
+          mode === 'assist-open' ? mode + '-' + durations[this.durationIndex] : mode
         start(this.denialWorkspace || globalThis.$workspace, this.denialDataDir || globalThis.$dataDir || $falcon.$dataDir, action)
         this.busy = true
         this.watchWorker()
@@ -202,13 +216,6 @@ export default {
         const next = this.queued
         this.queued = ''
         this.run(next)
-        return
-      }
-      if (this.operation.startsWith('welcome-')) {
-        if (code) { this.message = line || '启动偏好保存失败'; return }
-        this.welcome = this.operation === 'welcome-off' ? 'off' : 'on'
-        if (this.operation === 'welcome-seen') this.enterAssist()
-        else this.message = this.welcome === 'on' ? '已开启，下次重启后生效' : '已关闭'
         return
       }
       if (this.operation === 'assist-local') {
@@ -249,17 +256,13 @@ export default {
         try {
           const device = JSON.parse(statusResult())
           this.state = device.state
-          this.welcome = device.welcome || 'off'
-          this.startup = device.startup || 'unknown'
           this.version = device.version || ''
           this.assistActive = device.assist === 'active'
           this.launcherVersion = device.launcher || ''
           this.message = this.notice || device.launcherFailure || ''
           const open = this.openOnReady && this.installed
           this.openOnReady = false
-          if (this.assistActive && !open) this.enterAssist()
-          else if (open) this.run('desktop')
-          else if (this.welcome === 'due') this.run('welcome-seen')
+          if (open) this.run('desktop')
           else if (!this.checked && !device.launcherFailure) {
             this.checked = true
             this.run('check')

@@ -45,7 +45,7 @@ class ServiceTest(unittest.TestCase):
             for _ in range(2):
                 assist.device(db, dict(request, op="finish", result=result), 100)
             self.assertEqual(len(assist.admin(db, "history", pair["id"], "", 100)), 3)
-            for _ in range(5):
+            for _ in range(7):
                 self.assertIn("error", assist.admin(db, "pair", reply["code"], "report", 100))
             with self.assertRaises(assist.Invalid):
                 assist.admin(db, "pair", other["code"], "report", 100)
@@ -72,6 +72,26 @@ class ServiceTest(unittest.TestCase):
             self.assertFalse(assist.admin(db,"history",b["id"],"",400))
             self.assertIn("error",assist.admin(db,"pair",b["code"],"report",400))
 
+    def test_timed_reconnect_and_expiry(self):
+        result = dict(exit=0, ms=7, output={"model":["fixture"]})
+        with assist.transaction(self.db, 100) as db:
+            with self.assertRaises(assist.Invalid):
+                assist.device(db,dict(key="f"*64,op="timed-share",duration=-1,result=result),100)
+            for i,duration in enumerate((900,3600,14400,43200,86400)):
+                a = assist.device(db, dict(key=str(i)*64,op="timed-share",duration=duration,result=result),100)
+                self.assertEqual(a["ttl"],duration)
+            code=a["code"]
+        with assist.transaction(self.db, 3700) as db:
+            session = assist.admin(db,"connect",code,"report",3700)
+            self.assertEqual(session["expires"],86500)
+            assist.admin(db,"disconnect",code,"report",3700)
+            self.assertEqual(assist.device(db,dict(key="4"*64,op="poll"),3700)["state"],"paused")
+        with assist.transaction(self.db, 86499) as db:
+            self.assertEqual(assist.admin(db,"connect",code,"report",86499)["expires"],86500)
+        with assist.transaction(self.db, 86500) as db:
+            self.assertIn("error",assist.admin(db,"connect",code,"report",86500))
+            self.assertEqual(assist.device(db,dict(key="4"*64,op="poll"),86500)["state"],"closed")
+
     def test_cancel_unpaired(self):
         with assist.transaction(self.db, 100) as db:
             key = "d"*64
@@ -91,7 +111,7 @@ class ServiceTest(unittest.TestCase):
         assets = self.root/"assets"
         device.mkdir()
         assets.mkdir()
-        (assets/"launcher-version").write_text("0.1.37")
+        (assets/"launcher-version").write_text("0.1.38")
         (assets/"install-profile.conf").write_text(f"DENIAL_INSTALL_ROOT={device}\n")
         (assets/"install-online.sh").write_text(f'#!/bin/sh\nexec /bin/bash "{repo}/amr/install-online.sh" "$@"\n')
         (device/"latest.log").write_text("failed token=privateValue 192.0.2.1\nunrelated text\n")
@@ -121,7 +141,7 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(run("poll")["state"], "closed")
         local = run("local")
         self.assertIn("arch", json.loads((device/"assist"/local["file"]).read_text()))
-        opened = run("open")
+        opened = run("open-14400")
         run("allow-"+"0"*16, False)
         pair = cli("pair", opened["code"])
         sid = pair["id"]
@@ -131,7 +151,17 @@ class ServiceTest(unittest.TestCase):
         self.assertNotIn("privateValue", json.dumps(pair))
         record = next((device/"assist").glob("audit-*-share.json"))
         self.assertEqual(json.loads(record.read_text())["result"], pair["result"])
-        self.assertEqual([e["action"] for e in cli("history", sid)], ["share", "pair"])
+        self.assertEqual([e["action"] for e in cli("history", sid)], ["duration", "share", "pair"])
+        self.assertEqual(opened["ttl"], 14400)
+        code = opened["code"]
+        for _ in range(2):
+            self.assertEqual(cli("disconnect", code)["state"],"paused")
+            paused=run("poll")
+            self.assertEqual((paused["state"],paused["code"]),("paused",code))
+            connected=cli("connect",code)
+            self.assertEqual(connected["expires"],pair["expires"])
+            self.assertEqual(connected["result"],pair["result"])
+            self.assertEqual(run("poll")["state"],"ready")
         for task in ("hardware", "report", "logs"):
             pair = cli("request", sid, task)
             pending = run("poll")
@@ -163,13 +193,13 @@ class ServiceTest(unittest.TestCase):
         self.assertFalse(cli("list"))
         self.assertFalse((device/"assist/ticket").exists())
         self.assertEqual(cli("history", sid)[-1]["action"], "close")
-        opened = run("open")
+        opened = run("open-14400")
         sid = cli("pair", opened["code"])["id"]
         run("poll")
         cli("close", sid)
         self.assertEqual(run("poll")["state"], "closed")
         # Simulate a reboot by changing only the stored boot identity.
-        run("open")
+        run("open-14400")
         ticket = device/"assist/ticket"
         record = json.loads(ticket.read_bytes())
         record["Boot"] = "previous-boot"
@@ -177,11 +207,11 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(run("poll")["state"], "closed")
         self.assertFalse(ticket.exists())
         # Closing remains local and immediate even when the server is down.
-        run("open")
+        run("open-14400")
         server.shutdown()
         server.server_close()
         run("poll", False)
-        self.assertEqual(run("close")["state"], "closed")
+        self.assertEqual(run("close")["state"], "revoking")
         self.assertFalse(ticket.exists())
 
 

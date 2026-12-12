@@ -645,13 +645,12 @@ func run(a []string) error {
 				profile = installed
 			}
 			active := ""
-			welcome := "off"
-			startup := startupCompatibility(d.Compatible[0], d.Kernel, "/etc/init.d/S99-auto-reboot", "/userdata/rockchip-test/power_lost_test.sh")
 			failure := ""
 			if len(a) == 6 {
-				welcome = welcomeState(a[5], probeText("/proc/sys/kernel/random/boot_id"))
-				if _, ok := assistRead(filepath.Join(a[5], "assist/ticket"), probeText("/proc/sys/kernel/random/boot_id")); ok {
-					active = "active"
+				for _, name := range []string{"ticket", "ticket.revoke"} {
+					if _, ok := assistStored(filepath.Join(a[5], "assist", name)); ok {
+						active = "active"
+					}
 				}
 				if data, err := os.ReadFile(filepath.Join(a[5], "launcher-updates/failed")); err == nil {
 					failure = strings.TrimSpace(string(data))
@@ -659,7 +658,7 @@ func run(a []string) error {
 			}
 			return json.NewEncoder(os.Stdout).Encode(map[string]string{
 				"state": state, "profile": profile.Profile, "board": d.Compatible[0],
-				"arch": d.Arch, "kernel": d.Kernel, "version": installed.Version, "launcher": a[4], "launcherFailure": failure, "assist": active, "welcome": welcome, "startup": startup})
+				"arch": d.Arch, "kernel": d.Kernel, "version": installed.Version, "launcher": a[4], "launcherFailure": failure, "assist": active})
 		}
 		if previewErr != nil {
 			return previewErr

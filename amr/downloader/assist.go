@@ -35,6 +35,7 @@ type assistView struct {
 type assistSession struct {
 	assistView
 	Key, Boot string
+	Duration  int
 	Until     int64
 }
 
@@ -45,7 +46,7 @@ var invalidSession = errors.New("协助状态异常，请结束后重新配对")
 
 func (s assistSession) call(ctx context.Context, op string, result json.RawMessage) (assistView, error) {
 	var v assistView
-	body, err := json.Marshal(map[string]any{"op": op, "key": s.Key, "task": s.Task, "job": s.Job, "result": result})
+	body, err := json.Marshal(map[string]any{"duration": s.Duration, "op": op, "key": s.Key, "task": s.Task, "job": s.Job, "result": result})
 	if err != nil {
 		return v, err
 	}
@@ -71,16 +72,20 @@ func (s assistSession) call(ctx context.Context, op string, result json.RawMessa
 	if v.State == "closed" {
 		return assistView{State: "closed"}, nil
 	}
-	if !jobPattern.MatchString(v.ID) || (s.ID != "" && s.ID != v.ID) || v.TTL < 1 || v.TTL > 1800 {
+	maxTTL := 1800
+	if s.Duration > 0 {
+		maxTTL = s.Duration
+	}
+	if !jobPattern.MatchString(v.ID) || (s.ID != "" && s.ID != v.ID) || v.TTL < 1 || v.TTL > maxTTL {
 		return v, invalidSession
 	}
 	switch v.State {
 	case "waiting":
-		if !codePattern.MatchString(v.Code) || v.Task != "" || v.Job != "" || v.TTL > 300 {
+		if !codePattern.MatchString(v.Code) || v.Task != "" || v.Job != "" || (s.Duration == 0 && v.TTL > 300) {
 			return v, invalidSession
 		}
-	case "pending", "running", "ready":
-		if v.Code != "" || !jobPattern.MatchString(v.Job) || (v.Task != "hardware" && v.Task != "logs" && v.Task != "report") {
+	case "pending", "running", "ready", "paused":
+		if (s.Duration == 0 && v.Code != "") || (s.Duration != 0 && (!codePattern.MatchString(v.Code) || v.Code != s.Code)) || !jobPattern.MatchString(v.Job) || (v.Task != "hardware" && v.Task != "logs" && v.Task != "report") {
 			return v, invalidSession
 		}
 	default:
@@ -106,10 +111,16 @@ func assistWrite(path string, data any) error {
 }
 
 func assistRead(path, boot string) (assistSession, bool) {
+	s, ok := assistStored(path)
+	return s, ok && boot != "" && s.Boot == boot
+}
+
+// An old boot's ticket is valid only to revoke a previously shared report.
+func assistStored(path string) (assistSession, bool) {
 	var s assistSession
 	data, _, err := diagnosticRead(path, 2048)
 	ok := err == nil && json.Unmarshal(data, &s) == nil && digest.MatchString(s.Key) &&
-		boot != "" && s.Boot == boot && s.Until > time.Now().Unix()
+		s.Boot != "" && s.Until > time.Now().Unix()
 	return s, ok
 }
 
@@ -166,12 +177,12 @@ func shareReport(root, version, dir string, s assistSession) (assistView, error)
 		return assistView{}, err
 	}
 	audit := filepath.Join(dir, fmt.Sprintf("audit-%019d-share.json", start.UnixNano()))
-	entry := map[string]any{"task": "report", "actor": "device", "approvedAt": start.UTC(), "status": "local", "result": json.RawMessage(result)}
+	entry := map[string]any{"duration": s.Duration, "task": "report", "actor": "device", "approvedAt": start.UTC(), "status": "local", "result": json.RawMessage(result)}
 	if err := assistWrite(audit, entry); err != nil {
 		return assistView{}, err
 	}
 	assistPrune(dir)
-	v, err := s.call(context.Background(), "share", result)
+	v, err := s.call(context.Background(), "timed-share", result)
 	if err != nil {
 		return assistView{}, err
 	}
@@ -269,6 +280,13 @@ func assistOnce(root, version, job string) error {
 }
 
 func assist(root, version, op string) error {
+	durations := map[string]int{"assist-open-900": 900, "assist-open-3600": 3600, "assist-open-14400": 14400, "assist-open-43200": 43200, "assist-open-86400": 86400}
+	duration := durations[op]
+	if duration != 0 {
+		op = "assist-open"
+	} else if strings.HasPrefix(op, "assist-open") {
+		return invalidSession
+	}
 	if _, err := managedRoot(root); err != nil {
 		return err
 	}
@@ -300,14 +318,30 @@ func assist(root, version, op string) error {
 	if boot == "" && op != "assist-close" {
 		return invalidSession
 	}
+	// Move the local capability away from collectors before attempting
+	// revocation. Retry only the close operation after an offline cancellation.
+	revoked := path + ".revoke"
+	if _, stored := assistStored(path); stored && (op == "assist-close" || !valid) {
+		if err := os.Rename(path, revoked); err != nil {
+			return err
+		}
+	}
+	if old, ok := assistStored(revoked); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		reply, err := old.call(ctx, "close", nil)
+		if err != nil || reply.State != "closed" {
+			return emit(assistView{State: "revoking", TTL: int(old.Until - time.Now().Unix())})
+		}
+		if err := os.Remove(revoked); err != nil {
+			return err
+		}
+	} else if err := os.Remove(revoked); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	if op == "assist-close" || !valid {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
-		}
-		if valid {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			_, _ = s.call(ctx, "close", nil)
 		}
 		if strings.HasPrefix(op, "assist-allow-") {
 			return invalidSession
@@ -358,7 +392,7 @@ func assist(root, version, op string) error {
 			if _, err := rand.Read(k); err != nil {
 				return err
 			}
-			s = assistSession{Key: hex.EncodeToString(k), Boot: boot}
+			s = assistSession{Key: hex.EncodeToString(k), Boot: boot, Duration: duration}
 			v, err = shareReport(root, version, dir, s)
 		} else {
 			v, err = s.call(context.Background(), "poll", nil)
@@ -375,7 +409,10 @@ func assist(root, version, op string) error {
 			return emit(v)
 		}
 		s.assistView = v
-		s.Until = time.Now().Unix() + int64(v.TTL)
+		until := time.Now().Unix() + int64(v.TTL)
+		if !valid || s.Duration == 0 || until < s.Until {
+			s.Until = until
+		}
 		if err := assistWrite(path, s); err != nil {
 			if !valid {
 				_, _ = s.call(context.Background(), "close", nil)
