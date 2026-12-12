@@ -70,8 +70,8 @@ jobs:
 
       - name: 取 SDK 头文件
         env:
-          SDK_REPO: ${{ inputs.sdk_repo }}
-          SDK_PATH: ${{ inputs.sdk_path }}
+          SDK_REPO: ${{ inputs.sdk_repo || 'xiroic-x/wifi-login' }}
+          SDK_PATH: ${{ inputs.sdk_path || 'native/sdk/include' }}
         run: |
           set -euo pipefail
           git clone --depth 1 --filter=blob:none --sparse \
@@ -85,8 +85,8 @@ jobs:
       - name: 构建 AMR
         env:
           CC: ${{ steps.toolchain.outputs.dir }}/bin/aarch64-buildroot-linux-gnu-gcc
-          ORIGIN: ${{ inputs.origin }}
-          LAUNCHER_ABI: ${{ inputs.abi }}
+          ORIGIN: ${{ inputs.origin || '' }}
+          LAUNCHER_ABI: ${{ inputs.abi || 'falcon-aarch64-glibc' }}
         run: |
           set -euo pipefail
           sh tools/build-launcher-linux.sh
