@@ -48,3 +48,11 @@ func TestShellCommandValidation(t *testing.T) {
 		t.Fatal("ordinary shell rejected")
 	}
 }
+
+func TestShellChildHoldingOutputDoesNotBlockQueue(t *testing.T) {
+	start := time.Now()
+	_, code := assistShell(context.Background(), t.TempDir(), "sleep 5 &")
+	if elapsed := time.Since(start); elapsed > 3*time.Second || code == 0 {
+		t.Fatalf("expected bounded failure for inherited output, got %v, %d", elapsed, code)
+	}
+}

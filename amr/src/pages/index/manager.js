@@ -1,4 +1,4 @@
-import { start, poll, cancel, log, statusResult, detailsResult } from 'denial_port'
+import { start, poll, cancel, log, statusResult, detailsResult, launcherResult } from 'denial_port'
 import { displayLayout } from '../../layout.js'
 import fallbackNotes from '../../changelog.json'
 
@@ -19,13 +19,16 @@ export default {
     const layout = displayLayout()
     return { compact: layout.compact, durationIndex: 1, assist: { state: 'closed' }, assistActive: false, assistTimer: null, hidden: false,
       assistError: '', seconds: 0, refreshIn: 0, ending: false, state: '', version: '', launcherVersion: '', message: '',
-      frameworkUpdate: '', launcherUpdate: '',
+      frameworkUpdate: '', launcherUpdate: '', applyDeadline: 0, launcherFailure: '',
       detailWidth: (layout.viewport || 750) - 56, detailHeight: Math.max(70, (layout.height || 200) - (layout.compact ? 260 : 112)),
       view: 'home', notes: fallbackNotes, noteIndex: 0, space: null, clearData: false, notice: '',
       operation: '', busy: false, stopping: false, openOnReady: false, checked: false, queued: '', percent: null, timer: null }
   },
   computed: {
     durationLabel() { return ['15 分钟', '1 小时', '4 小时', '12 小时', '24 小时'][this.durationIndex] },
+    assistBackOnly() {
+      return this.assist.state === 'closed' && !(this.busy && this.operation === 'assist-open')
+    },
     timeLeft() {
       const minutes = Math.ceil(this.seconds / 60)
       if (this.seconds < 60) return this.seconds + ' 秒'
@@ -51,7 +54,7 @@ export default {
       if (a.state === 'waiting' || a.state === 'ready' || a.state === 'paused') return (a.code ? '原码可重复查看本次报告' : '旧版会话') + ' · 剩余 ' + this.timeLeft
       if (a.state === 'pending') return tasks[a.task] + ' · 请与对方核对 ' + a.job.slice(0, 6)
       if (a.state === 'sending') return '退出启动器后仍会完成本次任务。结束协助可撤销后续上传。'
-      if (a.state === 'failed') return '网络异常或任务中断，请结束后重新配对。'
+      if (a.state === 'failed') return '本机任务已中断或结果未确认。请联系管理员断开后重新连接，或撤销授权。'
       return '确认即上传适配报告并允许管理员在所选时长内执行任意 shell 命令，无需逐条确认。命令以启动器权限运行，可能读取隐私、修改或删除文件。退出后仍有效，可随时撤销，到期停止。命令及输出上传并保留 90 天，输出可能含隐私。仅向信任的管理员提供配对码。'
     },
     installed() { return this.state === 'installed' || this.state === 'legacy' },
@@ -113,11 +116,17 @@ export default {
     },
     endAssist() {
       if (this.view !== 'assist' || this.ending) return
-      if (!this.busy && this.assist.state === 'closed' && (!this.assistError || this.assistError === taskBusy)) {
+      if (this.assistBackOnly) {
+        if (this.queued === 'assist-poll') this.queued = ''
+        if (this.busy && this.operation === 'assist-poll') this.stop()
         this.view = 'home'
         this.message = ''
         return
       }
+      this.revokeAssist()
+    },
+    revokeAssist() {
+      if (this.view !== 'assist' || this.ending) return
       this.ending = true
       this.stopAssistTimer()
       if (this.busy) {
@@ -137,7 +146,7 @@ export default {
         this.seconds = Math.max(0, this.seconds - 1)
         if (this.busy) return
         if (!this.seconds && this.assist.state !== 'sending') { this.endAssist(); return }
-        if (--this.refreshIn <= 0 && this.assist.state !== 'failed') {
+        if (--this.refreshIn <= 0) {
           this.refreshIn = 5
           this.run('assist-poll')
         }
@@ -213,7 +222,24 @@ export default {
     watchWorker() {
       if (this.timer === null && this.busy) this.timer = setInterval(() => this.update(), 250)
     },
+    pollInstaller() {
+      let result = ''
+      try { result = launcherResult().trim() } catch (_) { /* Retry until the deadline. */ }
+      if (!result && Date.now() < this.applyDeadline) return
+      clearInterval(this.timer)
+      this.timer = null
+      this.busy = false
+      this.operation = ''
+      this.applyDeadline = 0
+      if (result === 'installed') {
+        this.launcherUpdate = ''
+        this.message = '启动器安装成功，如未自动打开请重新进入'
+      } else {
+        this.message = result || '尚未收到安装结果，请重新打开启动器确认版本'
+      }
+    },
     update() {
+      if (this.operation === 'applying') { this.pollInstaller(); return }
       const code = poll()
       const line = log()
       if (code < 0) {
@@ -245,7 +271,7 @@ export default {
             const updates = JSON.parse(detailsResult())
             this.frameworkUpdate = this.installed && updates.framework || ''
             this.launcherUpdate = updates.launcher || ''
-            this.message = updates.message || line
+            this.message = [this.launcherFailure, updates.message || line].filter(Boolean).join(' · ')
           } catch (_) { this.message = '更新信息读取失败，请重试' }
           return
         }
@@ -253,6 +279,7 @@ export default {
       if (code !== 0) {
         this.message = this.stopping ? '已停止，可以重试' : code === 75 ? '有另一项任务正在进行' :
           /^DENIAL_SESSION_RESTORED\b/.test(line) ? '系统桌面已恢复，可通过远程协助排查退出原因' : line || '操作失败（' + code + '）'
+        if (this.operation === 'check' && this.launcherFailure) this.message = this.launcherFailure
         if (this.operation === 'history' && !this.stopping) this.message = '在线日志暂不可用，可查看内置记录'
         return
       }
@@ -268,7 +295,21 @@ export default {
         } catch (_) { this.message = '读取失败，请重试' }
         return
       }
-      if (this.operation === 'launcher') { this.launcherUpdate = ''; this.message = line; return }
+      if (this.operation === 'launcher') {
+        this.launcherFailure = ''
+        if (line === 'DENIAL_LAUNCHER_PENDING') {
+          this.operation = 'applying'
+          this.busy = true
+          this.stopping = false
+          this.applyDeadline = Date.now() + 90000
+          this.message = '启动器已校验，等待系统安装结果'
+          this.watchWorker()
+        } else {
+          this.launcherUpdate = ''
+          this.message = line
+        }
+        return
+      }
       if (this.operation === 'uninstall' || this.operation === 'purge') {
         this.notice = line
         this.view = 'home'
@@ -283,11 +324,13 @@ export default {
           this.version = device.version || ''
           this.assistActive = device.assist === 'active'
           this.launcherVersion = device.launcher || ''
-          this.message = this.notice || device.launcherFailure || ''
+          this.launcherFailure = device.launcherFailure || ''
+          this.message = this.notice || this.launcherFailure
+          this.notice = ''
           const open = this.openOnReady && this.installed
           this.openOnReady = false
           if (open) this.run('desktop')
-          else if (!this.checked && !device.launcherFailure) {
+          else if (!this.checked) {
             this.checked = true
             this.run('check')
           }
@@ -301,7 +344,7 @@ export default {
       }
     },
     stop() {
-      if (!this.busy || this.stopping) return
+      if (!this.busy || this.stopping || this.operation === 'applying') return
       this.stopping = true
       this.message = '正在停止'
       cancel()

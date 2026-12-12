@@ -5,10 +5,11 @@ import vm from 'node:vm'
 const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8')
 const source = read('../amr/src/pages/index/manager.js').replace(/^import [^\n]+\n/gm, '')
 const calls = [], timers = new Set()
-let code = -1, line = '', cancelled = 0, device = { state: 'missing' }, details = {}
+let code = -1, line = '', cancelled = 0, device = { state: 'missing' }, details = {}, receipt = ''
 const manager = vm.runInNewContext(source.replace('export default', 'const manager =') + '\nmanager', {
   start: (...args) => { calls.push(args); code = -1; line = '' },
   poll: () => code, log: () => line, cancel: () => { cancelled++ },
+  launcherResult: () => receipt,
   statusResult: () => JSON.stringify(device), displayLayout: () => ({ compact: false }),
   detailsResult: () => JSON.stringify(details), fallbackNotes: JSON.parse(read('../catalog/changelog.json')),
   setInterval: () => { const id = Symbol(); timers.add(id); return id }, clearInterval: id => timers.delete(id),
@@ -125,6 +126,39 @@ page.update()
 assert.equal(page.percent, 50)
 finish(page, 0, '启动器已是最新版本')
 assert.equal(page.message, '启动器已是最新版本')
+for (const result of ['启动器正忙，请重试', '', 'installed']) {
+  page.launcherUpdate = '0.1.42'
+  page.run('launcher')
+  finish(page, 0, 'DENIAL_LAUNCHER_PENDING')
+  assert.equal(page.busy, true)
+  assert.equal(page.transfer, false)
+  const beforeApply = calls.length
+  const beforeCancel = cancelled
+  page.run('launcher')
+  page.suspend()
+  assert.equal(timers.size, 0)
+  page.resume()
+  page.update()
+  assert.equal(calls.length, beforeApply)
+  assert.equal(cancelled, beforeCancel)
+  assert.equal(page.busy, true)
+  receipt = result
+  if (!receipt) page.applyDeadline = 1
+  page.update()
+  assert.equal(page.busy, false)
+  assert.equal(timers.size, 0)
+  assert.equal(page.launcherUpdate, receipt === 'installed' ? '' : '0.1.42')
+  assert.match(page.message, result === 'installed' ? /安装成功/ : result ? /正忙/ : /未收到安装结果/)
+  receipt = ''
+}
+device = {state: 'installed', version: '0.1.49', launcherFailure: '上次安装失败'}
+const retry = mount()
+finish(retry)
+assert.equal(calls.at(-1)[2], 'check')
+details = { launcher: '0.1.42', message: '启动器可更新至 0.1.42' }
+finish(retry)
+assert.match(retry.message, /上次安装失败.*可更新/)
+assert.equal(retry.launcherUpdate, '0.1.42')
 // A manual action takes priority over the automatic check and runs after cancellation.
 page.run('check')
 page.show('storage')
@@ -219,6 +253,23 @@ afterBoot.endAssist()
 assert.equal(afterBoot.view, 'home')
 assert.equal(calls.at(-1)[2], 'assist-poll')
 assert.equal(afterBoot.assistActive, true)
+afterBoot.enterAssist()
+finish(afterBoot, 1, '连接超时')
+afterBoot.endAssist()
+assert.equal(afterBoot.view, 'home')
+assert.equal(calls.at(-1)[2], 'assist-poll')
+afterBoot.enterAssist()
+afterBoot.endAssist()
+assert.equal(afterBoot.queued, '')
+finish(afterBoot, 143)
+assert.equal(calls.at(-1)[2], 'assist-poll')
+afterBoot.enterAssist()
+finish(afterBoot, 1, '连接超时')
+afterBoot.revokeAssist()
+assert.equal(calls.at(-1)[2], 'assist-close')
+details = {state:'closed'}
+finish(afterBoot)
+assert.equal(afterBoot.assistActive, false)
 afterBoot.enterAssist()
 details = { state:'paused', code:'0081', ttl:3600 }
 finish(afterBoot)

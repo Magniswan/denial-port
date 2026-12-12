@@ -244,12 +244,23 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(result["exit"],code)
             self.assertIn(text,"\n".join(result["output"]["shell"]))
         self.assertEqual((device/"count").read_text(),"once\n")
+        # Simulate a lost finish acknowledgement after the local worker exited.
+        with assist.transaction(self.db, int(time.time())) as db:
+            db.execute("UPDATE sessions SET state='running' WHERE id=?", (sid,))
+        for _ in range(2):
+            interrupted = run("poll")
+            self.assertEqual(interrupted["state"], "failed")
+            self.assertNotIn("command", interrupted)
+        cli("disconnect", opened["code"])
+        cli("connect", opened["code"])
+        self.assertEqual(run("poll")["state"], "ready")
         # Server-side disconnect must kill an active process group as well.
         cli("shell",sid,"touch started; sleep 8; touch should-not-exist")
         for _ in range(100):
             if (device/"started").exists(): break
             time.sleep(.1)
         self.assertTrue((device/"started").exists())
+        self.assertEqual(run("poll")["state"], "sending")
         cli("disconnect",opened["code"])
         time.sleep(2)
         self.assertFalse((device/"should-not-exist").exists())

@@ -124,6 +124,7 @@ func TestDetachedLauncherInstallerSuccessFailureAndRetry(t *testing.T) {
 dir=$(dirname "$2")
 case "$1" in
 install)
+  if [ -e /proc/$$/fd/8 ] || [ -e /proc/$$/fd/9 ]; then exit 2; fi
   if [ -f "$dir/reject" ]; then echo '{"ret":1}'; exit 0; fi
   echo '{"ret":0}'
   ;;
@@ -176,7 +177,11 @@ esac
 	if err := applyLauncher(root, script, filename); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Stat(filepath.Join(dir, "failed")); !os.IsNotExist(err) {
+		t.Fatal("old failure still visible during retry")
+	}
 	wait(filepath.Join(dir, "started"))
+	wait(filepath.Join(dir, "installed"))
 	for _, name := range []string{"failed", filename} {
 		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
 			t.Fatal("successful installer left stale state:", name)

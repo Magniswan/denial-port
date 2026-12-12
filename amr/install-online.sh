@@ -22,6 +22,10 @@ if ! cmp -s "$assets/denial-fetch" "$helper"; then
 fi
 current=$(readlink -f "$root/current" 2>/dev/null || :)
 case "$current" in "$root"/releases/*) ;; *) current= ;; esac
+prune_releases() {
+    [ "${DENIAL_LAUNCHER_MAINTENANCE:-}" = 1 ] && [ "${DENIAL_CENTER_LIST:-}" != 1 ] || return 0
+    "$helper" prune-releases "$root" || echo '旧框架暂未清理，稍后重试' >&2
+}
 launch() {
     export DENIAL_DIAGNOSTIC_HELPER="$helper"
     export DENIAL_LAUNCHER_VERSION="$(cat "$assets/launcher-version")"
@@ -92,7 +96,11 @@ if [ "$mode" = launcher ]; then
     test ! -L "$root/launcher-updates"
     mkdir -p "$root/launcher-updates"
     filename=$("$helper" launcher "$work/catalog.json" "$(cat "$assets/launcher-version")" "$root/launcher-updates" "$(cat "$assets/launcher-abi")")
-    if [ "$filename" = current ]; then echo '启动器已是最新版本'; exit 0; fi
+    if [ "$filename" = current ]; then
+        rm -f "$root/launcher-updates/failed"
+        echo '启动器已是最新版本'
+        exit 0
+    fi
     "$helper" apply-launcher "$root" "$assets/apply-launcher.sh" "$filename"
     exit 0
 fi
@@ -114,6 +122,8 @@ fi
 if [ "$mode" = status ]; then
     "$helper" status "$assets/profiles.json" "$current" "$(cat "$assets/launcher-version")" "$root" >"$work/status.json"
     mv "$work/status.json" "$root/manager-status.json"
+    # Finish deferred app-center cleanup only after the desktop has exited.
+    if [ -n "$current" ]; then prune_releases; fi
     exit 0
 fi
 # A firmware change can leave a valid installation for the previous target on disk.
@@ -203,6 +213,7 @@ verified_installation() {
 select_release() {
     ln -s "$1" "$work/next"
     mv -Tf "$work/next" "$root/current"
+    prune_releases
     rm -f "$root/browse-catalog.json"
     if [ "$mode" = remove ]; then echo '已从当前桌面移除，应用数据已保留'
     else echo '安装完成，可以离线启动桌面'; fi
@@ -274,7 +285,7 @@ if [ ! -f "$root/.migration-complete" ]; then
 fi
 cp "$work/parts" "$tree/installed.parts"
 cp "$work/catalog.json" "$tree/catalog.json"
-# Keep earlier installations for recovery. Repeated selections reuse a verified tree.
+# Never remove the previous tree until preparation and the atomic switch succeed.
 if [ -e "$release" ]; then release=$variant; fi
 if [ -e "$release" ]; then release=$(mktemp -d "$variant.XXXXXX"); rmdir "$release"; fi
 mv "$tree" "$release"

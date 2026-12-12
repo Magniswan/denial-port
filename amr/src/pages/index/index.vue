@@ -32,7 +32,8 @@
         <text class="assist-body">{{ assistText }}</text>
       </scroller>
       <div :class="compact ? 'actions column' : 'actions'">
-        <div v-if="!ending" class="button secondary" @click="endAssist"><text class="secondary-text">{{ assist.state === 'closed' ? '返回' : assist.state === 'pending' ? '拒绝并撤销' : assist.state === 'revoking' ? '重试撤销' : '撤销授权' }}</text></div>
+        <div v-if="!ending" class="button secondary" @click="endAssist"><text class="secondary-text">{{ assistBackOnly ? '返回' : assist.state === 'pending' && !assist.shell ? '拒绝并撤销' : assist.state === 'revoking' ? '重试撤销' : '撤销授权' }}</text></div>
+        <div v-if="!busy && assistBackOnly && assistError" class="button secondary" @click="revokeAssist"><text class="secondary-text">撤销授权</text></div>
         <div v-if="!busy && (assist.state === 'waiting' || assist.state === 'ready' || assist.state === 'paused')" class="button support" @click="leaveAssist"><text class="secondary-text">保留授权并返回</text></div>
         <div v-if="!busy && assist.state === 'revoking'" class="button secondary" @click="leaveRevocation"><text class="secondary-text">稍后重试</text></div>
         <div v-if="!busy && assistError" class="button primary" @click="run('assist-poll')"><text class="primary-text">重试</text></div>
@@ -65,7 +66,7 @@
         <div v-if="view === 'storage' || view === 'uninstall'">
           <text v-if="space" class="body">{{ spaceSummary }}</text>
           <text v-if="space" class="body">保留内容约 {{ size(space.retained) }} · 磁盘可用 {{ size(space.available) }}</text>
-          <text class="hint">统计 Denial 安装目录，包含旧版本及缓存，硬链接只计一次。外部个人目录不计入。</text>
+          <text class="hint">更新成功后自动清理旧框架。当前框架与修复缓存共用的文件只计一次。外部个人目录不计入。</text>
           <text v-if="view === 'uninstall'" class="body">卸载桌面、应用和安装缓存。默认保留个人数据；启动器仍可用于重新安装。</text>
         </div>
         <div v-if="view === 'confirm'">

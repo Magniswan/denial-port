@@ -23,6 +23,7 @@ static int exit_code;
 static char log_path[PATH_MAX];
 static char status_path[PATH_MAX];
 static char details_path[PATH_MAX];
+static char launcher_dir[PATH_MAX];
 
 static time_t monotonic_seconds(void)
 {
@@ -183,7 +184,8 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
         state_info.st_uid != geteuid())
         return JS_ThrowInternalError(ctx, "应用数据目录无法使用");
 
-    if (!append_path(status_path, state, "manager-status.json") ||
+    if (!append_path(launcher_dir, state, "launcher-updates") ||
+        !append_path(status_path, state, "manager-status.json") ||
         !append_path(details_path, state, "manager-details.json"))
         return JS_ThrowInternalError(ctx, "Invalid framework status path");
     int channel[2];
@@ -338,10 +340,25 @@ static JSValue details_result(JSContext *ctx, JSValueConst self, int argc, JSVal
     return read_result(ctx, details_path);
 }
 
+/* The foreground helper has already exited. Never acquire either installer
+ * lock just to read the detached installer's terminal result. */
+static JSValue launcher_result(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    char path[PATH_MAX];
+    if (!append_path(path, launcher_dir, "failed"))
+        return JS_ThrowInternalError(ctx, "启动器更新路径异常");
+    if (access(path, F_OK) == 0)
+        return read_result(ctx, path);
+    if (!append_path(path, launcher_dir, "installed"))
+        return JS_ThrowInternalError(ctx, "启动器更新路径异常");
+    return JS_NewString(ctx, access(path, F_OK) == 0 ? "installed" : "");
+}
+
 static const JSCFunctionListEntry exports[] = {
     JS_CFUNC_DEF("displayConfig", 0, display_config),
     JS_CFUNC_DEF("statusResult", 0, status_result),
     JS_CFUNC_DEF("detailsResult", 0, details_result),
+    JS_CFUNC_DEF("launcherResult", 0, launcher_result),
     JS_CFUNC_DEF("start", 3, start),
     JS_CFUNC_DEF("poll", 0, poll),
     JS_CFUNC_DEF("cancel", 0, cancel),

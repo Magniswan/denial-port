@@ -124,6 +124,106 @@ func storage(root string) (spaceInfo, error) {
 	return result, nil
 }
 
+var onlineTree = regexp.MustCompile(`^online-([a-f0-9]{64})(-[a-f0-9]{64}(\.[a-zA-Z0-9]{6})?)?$`)
+
+// Only retire trees produced by install-online.sh. Cross-check the installed
+// selection against the catalog before using any names for cache cleanup.
+func installedTree(path string) (Release, map[string]bool, bool) {
+	id := onlineTree.FindStringSubmatch(filepath.Base(path))
+	if id == nil {
+		return Release{}, nil, false
+	}
+	for _, name := range []string{"catalog.json", "installed.parts", "installation.sha256", "run-denial.sh", "display-session"} {
+		info, err := os.Lstat(filepath.Join(path, name))
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return Release{}, nil, false
+		}
+		if (name == "run-denial.sh" || name == "display-session") && info.Mode().Perm()&0111 == 0 {
+			return Release{}, nil, false
+		}
+	}
+	reply, release, err := readRelease(filepath.Join(path, "catalog.json"))
+	if err != nil || reply.Hash != id[1] {
+		return Release{}, nil, false
+	}
+	_, plan, err := appSelection(release, path, "", false)
+	if err != nil {
+		return Release{}, nil, false
+	}
+	var expected strings.Builder
+	packages := make(map[string]bool)
+	for _, part := range plan {
+		fmt.Fprintln(&expected, part.Name, part.Hash, part.Size)
+		packages[part.Name+"-"+part.Hash] = true
+	}
+	data, err := os.ReadFile(filepath.Join(path, "installed.parts"))
+	return release, packages, err == nil && string(data) == expected.String()
+}
+
+// Called under both launcher and installation locks. Keep the current hard
+// links for offline repair and leave unrelated/incomplete downloads alone.
+func pruneReleases(root string) error {
+	if _, err := managedRoot(root); err != nil {
+		return err
+	}
+	releases, packages := filepath.Join(root, "releases"), filepath.Join(root, "packages")
+	for _, path := range []string{releases, packages} {
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() {
+			return errors.New("框架目录异常，已跳过清理")
+		}
+	}
+	config, err := os.ReadFile(filepath.Join(root, "hardware.conf"))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if strings.Contains(string(config), releases) || strings.Contains(string(config), packages) {
+		return nil
+	}
+	for _, line := range strings.Split(string(config), "\n") {
+		if strings.HasPrefix(line, "DENIAL_PERSIST_DIR=") && strings.TrimPrefix(line, "DENIAL_PERSIST_DIR=") != root {
+			return nil
+		}
+	}
+	current, err := filepath.EvalSymlinks(filepath.Join(root, "current"))
+	if err != nil || filepath.Dir(current) != releases {
+		return nil
+	}
+	active, keep, ok := installedTree(current)
+	if !ok {
+		return nil
+	}
+	entries, err := os.ReadDir(releases)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		path := filepath.Join(releases, entry.Name())
+		if path == current || !entry.IsDir() {
+			continue
+		}
+		old, retired, ok := installedTree(path)
+		if !ok || old.Profile != active.Profile || old.Sequence > active.Sequence {
+			continue
+		}
+		for name := range retired {
+			cache := filepath.Join(packages, name)
+			if keep[name] {
+				continue
+			}
+			if info, err := os.Lstat(cache); err == nil && info.IsDir() {
+				if err := os.RemoveAll(cache); err != nil {
+					return err
+				}
+			}
+		}
+		if err := os.RemoveAll(path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func uninstall(root string, purge bool) error {
 	dev, err := managedRoot(root)
 	if err != nil {
@@ -287,6 +387,13 @@ func applyLauncher(root, script, filename string) error {
 	if err := os.Rename(copy.Name(), copyPath); err != nil {
 		return err
 	}
+	// The caller still owns the launcher and install locks. A retry must
+	// never see the previous attempt's result while waiting for this one.
+	for _, name := range []string{"failed", "installed"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
 	cmd := exec.Command("/bin/sh", copyPath, cli, filepath.Join(dir, filename))
 	// The installer must survive Falcon replacing its running slot.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -296,13 +403,15 @@ func applyLauncher(root, script, filename string) error {
 	if err := cmd.Process.Release(); err != nil {
 		return err
 	}
-	fmt.Println("启动器已校验，正在安装，完成后会重新打开")
+	fmt.Println("DENIAL_LAUNCHER_PENDING")
 	return nil
 }
 
 func manage(a []string) (bool, error) {
 	if len(a) == 3 {
 		switch a[1] {
+		case "prune-releases":
+			return true, pruneReleases(a[2])
 		case "storage":
 			result, err := storage(a[2])
 			if err != nil {

@@ -184,6 +184,16 @@ func TestLauncherVersionIdentityAndIntegrity(t *testing.T) {
 	if err != nil || !bytes.Equal(data, archive.Bytes()) {
 		t.Fatal("wrong AMR")
 	}
+	if err := launcherUpdate(e, "0.1.9", dir, "falcon-aarch64-glibc"); err != nil || requests != 1 {
+		t.Fatal("did not reuse verified AMR", err, requests)
+	}
+	data[0] ^= 1
+	if err := os.WriteFile(p, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := launcherUpdate(e, "0.1.9", dir, "falcon-aarch64-glibc"); err != nil || requests != 2 {
+		t.Fatal("did not replace corrupt AMR", err, requests)
+	}
 	e.Launcher.Hash = sum([]byte("damaged"))
 	if err := launcherUpdate(e, "0.1.9", t.TempDir(), "falcon-aarch64-glibc"); err == nil {
 		t.Fatal("accepted wrong digest")

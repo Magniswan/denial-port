@@ -107,6 +107,52 @@ else:
     assert "最新" in run("update").stdout
     run("update", success=False, offline=True)
     assert data.read_text() == "keep"
+    # An app-center switch still needs the old tree until the desktop exits.
+    # The next launcher status can retire it, preserving shared hard links.
+    release.rename(device / "releases" / ("online-" + envelope["hash"]))
+    (device / "current").unlink()
+    release = device / "releases" / ("online-" + envelope["hash"])
+    (device / "current").symlink_to(release)
+    (release / "installation.sha256").write_text("fixture\n")
+    old = release.with_name(release.name + "-" + "3" * 64 + ".old123")
+    shutil.copytree(release, old)
+    shared = device / "packages" / ("shared-" + "1" * 64)
+    shared.mkdir()
+    (shared / "payload").write_text("same inode")
+    os.link(shared / "payload", old / "payload")
+    os.link(shared / "payload", release / "payload")
+    prior = json.loads(catalog.read_bytes())
+    prior["block"]["parts"][1]["hash"] = "4" * 64
+    prior["hash"] = hashlib.sha256(json.dumps(prior["block"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    previous = release.with_name("online-" + prior["hash"])
+    shutil.copytree(release, previous)
+    (previous / "catalog.json").write_text(json.dumps(prior, sort_keys=True, separators=(",", ":")))
+    (previous / "installed.parts").write_text("".join(f"{p['name']} {p['hash']} {p['size']}\n" for p in prior["block"]["parts"]))
+    obsolete = device / "packages" / ("program-" + "4" * 64)
+    obsolete.mkdir()
+    (obsolete / "ready").touch()
+    external = base / "untouched"
+    external.mkdir()
+    (external / "notes").write_text("private")
+    (old / "link").symlink_to(external)
+    alias = release.with_name("online-" + "f" * 64)
+    alias.symlink_to(external)
+    custom = release.with_name("local-custom")
+    custom.mkdir()
+    parts = (release / "installed.parts").read_bytes()
+    (release / "installed.parts").write_text("incomplete")
+    status()
+    assert old.exists() and previous.exists() and obsolete.exists()
+    (release / "installed.parts").write_bytes(parts)
+    env["DENIAL_CENTER_LIST"] = "1"
+    status()
+    assert old.exists() and previous.exists()
+    del env["DENIAL_CENTER_LIST"]
+    assert status()["state"] == "installed"
+    assert not old.exists() and not previous.exists() and not obsolete.exists()
+    assert (release / "payload").samefile(shared / "payload")
+    assert (alias / "notes").read_text() == "private" and custom.exists() and data.read_text() == "keep"
+    print("PASS: deferred old release cleanup, incomplete selection, cache reuse, symlinks and personal files")
     run("storage")
     space = json.loads((device / "manager-details.json").read_bytes())
     assert space["used"] > space["reclaimable"] > 0 and space["available"] > 0

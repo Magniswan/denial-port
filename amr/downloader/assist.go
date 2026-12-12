@@ -398,12 +398,16 @@ func assist(root, version, op string) error {
 		return err
 	}
 	defer lock.Close()
-	if syscall.Flock(int(lock.Fd()), syscall.LOCK_NB|syscall.LOCK_EX) != nil {
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_NB|syscall.LOCK_EX); err != nil {
+		if err != syscall.EWOULDBLOCK {
+			return err
+		}
 		if !valid {
 			return errors.New("上一项诊断正在结束，请稍后重试")
 		}
 		// A cached ticket may describe a previous job while the worker is busy.
 		s.Command = ""
+		s.TTL = int(s.Until - time.Now().Unix())
 		s.State = "sending"
 		return emit(s.assistView)
 	}
@@ -446,12 +450,22 @@ func assist(root, version, op string) error {
 			return err
 		}
 		if v.State == "closed" {
-			os.Remove(path)
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return err
+			}
 			return emit(closed)
 		}
+		// This poll holds the job lock. An actual local task would have
+		// returned "sending" above. Never replay an unconfirmed server job.
+		if v.State == "running" {
+			v.State = "failed"
+			v.Command = ""
+		}
 		// Polling need not rewrite the private ticket if nothing changed.
-		if valid && v.State == s.State && v.Job == s.Job && v.Task == s.Task && v.State != "running" {
-			startAssistWorker(root, version, s)
+		if valid && v.State == s.State && v.Job == s.Job && v.Task == s.Task {
+			if err := startAssistWorker(root, version, s); err != nil {
+				return err
+			}
 			return emit(v)
 		}
 		s.assistView = v
@@ -465,13 +479,8 @@ func assist(root, version, op string) error {
 			}
 			return err
 		}
-		startAssistWorker(root, version, s)
-		if v.State == "running" {
-			if s.Shell {
-				v.State = "sending"
-			} else {
-				v.State = "failed"
-			}
+		if err := startAssistWorker(root, version, s); err != nil {
+			return err
 		}
 		return emit(v)
 	}
@@ -518,6 +527,9 @@ func assistShell(parent context.Context, root, command string) (json.RawMessage,
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	cmd := exec.Command("/bin/sh", "-c", command)
+	// A descendant can retain stdout after the shell exits. Bound the wait
+	// for pipe EOF so cancellation always releases the assist job lock.
+	cmd.WaitDelay = time.Second
 	cmd.Dir = root
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	b := &shellOutput{}
@@ -575,19 +587,35 @@ func assistShell(parent context.Context, root, command string) (json.RawMessage,
 	return output, status
 }
 
-func startAssistWorker(root, version string, s assistSession) {
+func startAssistWorker(root, version string, s assistSession) error {
 	if !s.Shell {
-		return
+		return nil
 	}
+	// A page refresh should not spawn a redundant worker every five seconds.
+	path := filepath.Join(root, "assist", "worker-"+s.ID+".lock")
+	lock, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return err
+	}
+	err = syscall.Flock(int(lock.Fd()), syscall.LOCK_NB|syscall.LOCK_EX)
+	lock.Close()
+	if err == syscall.EWOULDBLOCK {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// The child takes the persistent lock itself, including concurrent starts.
 	exe, err := os.Executable()
 	if err != nil {
-		return
+		return err
 	}
 	cmd := exec.Command(exe, "assist-worker", root, version, s.ID)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if startBackground(cmd) == nil {
-		cmd.Process.Release()
+	if err := startBackground(cmd); err != nil {
+		return errors.New("无法启动后台协助，请重试或撤销授权")
 	}
+	return cmd.Process.Release()
 }
 
 // One detached worker serves the explicitly authorized session, including when

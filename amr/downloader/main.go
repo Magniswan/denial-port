@@ -445,7 +445,7 @@ func (p *transferProgress) Write(data []byte) (int, error) {
 }
 
 func downloadFile(m Mirror, p Part, path, filename string) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
 	}
@@ -574,15 +574,22 @@ func launcherUpdate(e Reply, installed, dir, family string) error {
 		remote = "launchers/" + family + "/" + filename
 	}
 	part := Part{Name: "launcher", Hash: target.Hash, Size: target.Size}
-	tmp := filepath.Join(dir, target.Hash+".part")
-	for _, m := range e.Mirrors {
-		err = downloadFile(m, part, tmp, remote)
-		if err == nil {
-			break
+	dest := filepath.Join(dir, filename)
+	tmp := dest
+	// Falcon may have refused a previous attempt after the download finished.
+	// Only reuse that file when it still matches the freshly resolved catalog.
+	if !matchesLauncher(dest, part) {
+		tmp = filepath.Join(dir, target.Hash+".part")
+		err = errors.New("没有可用的启动器镜像")
+		for _, m := range e.Mirrors {
+			err = downloadFile(m, part, tmp, remote)
+			if err == nil {
+				break
+			}
 		}
-	}
-	if err != nil {
-		return err
+		if err != nil {
+			return err
+		}
 	}
 	z, err := zip.OpenReader(tmp)
 	if err != nil {
@@ -601,11 +608,28 @@ func launcherUpdate(e Reply, installed, dir, family string) error {
 	if identity.AppID != appid || identity.Version != target.Version {
 		return errors.New("AMR 内的应用或版本与发布目标不符")
 	}
-	if err = os.Rename(tmp, filepath.Join(dir, filename)); err != nil {
-		return err
+	if tmp != dest {
+		if err = os.Rename(tmp, dest); err != nil {
+			return err
+		}
 	}
 	fmt.Println(filename)
 	return nil
+}
+
+func matchesLauncher(path string, part Part) bool {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != part.Size {
+		return false
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, part.Size+1))
+	return err == nil && n == part.Size && hex.EncodeToString(h.Sum(nil)) == part.Hash
 }
 
 // Falcon passes launch.lock on a variable descriptor, alongside display and
