@@ -4,6 +4,13 @@ name: Build Launcher AMR
 # 这些都能在 Linux 上取到，因此可以完全在 CI 出包，不需要 Windows/WSL。
 # 手动触发：可指定目录服务地址（自建镜像）与 SDK 来源。
 on:
+  # 改动构建脚本或工作流本身时自动出包，便于验证链路；其它改动不触发（避免白烧额度）
+  push:
+    paths:
+      - '.github/workflows/build-launcher.yml'
+      - 'tools/build-launcher-linux.sh'
+      - 'amr/jsapi.c'
+      - 'amr/downloader/main.go'
   workflow_dispatch:
     inputs:
       origin:
