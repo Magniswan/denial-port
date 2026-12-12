@@ -1,0 +1,13 @@
+{
+  "profile": "rk3562-melon-v10",
+  "launcherAbi": "falcon-aarch64-glibc",
+  "arch": "aarch64",
+  "kernel": "5.10.160",
+  "compatible": "rockchip,rk3562-melon-v10",
+  "protocol": 1,
+  "version": "0.1.49",
+  "prepare": "catalog/prepare-melon.sh",
+  "baseParts": ["shared", "runtime", "desktop", "gpu-melon", "program"],
+  "deviceParts": ["program", "gpu-melon", "rk3562-codecs"],
+  "apps": ["localsend", "piliplus", "yeteasemusic", "fluffychat", "epiphany"]
+}

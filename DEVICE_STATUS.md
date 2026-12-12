@@ -9,6 +9,7 @@
 | 设备及系统 | 目录与安装器 | 已有实机记录 | 下一项验收 |
 | --- | --- | --- | --- |
 | RK3562 Orange V10，`rockchip,rk3562-orange-v10`，aarch64，Linux 5.10.160，glibc 2.36 | 桌面 0.1.44 回退版，Falcon AMR 0.1.33，`falcon-aarch64-glibc` | 0.1.44 复用 0.1.41 的全部 14 个原始分包，逐包长度及 SHA-256 一致，发布序号递增为 20。 | 在安装器选择「修复框架」，验证重新进入桌面、蓝牙耳机输出和既有应用。[profile](catalog/profiles/rk3562-orange-v10.json) |
+| RK3562 MELON V10，`rockchip,rk3562-melon-v10`，aarch64，Linux 5.10.160，glibc 2.36 | 目录已登记 profile 与板级 `catalog/prepare-melon.sh`；尚无发布分包 | 只读采集完成，硬件画像与 Orange 同族（见下节）；未做实机安装与会话启动 | 准备 `gpu-melon` 与 program 树，用 `compose-release --part` 组包后验证首次进入、面板与触控、Home 恢复、音频与 Wi-Fi |
 
 2026-12-09 用户反馈 0.1.43 浏览器启动失败、已连接耳机无法选择为输出设备后，线上目录回退到 0.1.41 的运行内容，并以 0.1.44 发布以兼容安装器的发布历史校验。应用目录恢复为 LocalSend、PiliPlus、YetEaseMusic 和 FluffyChat，音频使用 PulseAudio / BlueALSA。真机验收待设备重新连接。
 
@@ -28,3 +29,21 @@
 应用 ID 和可执行文件以[应用目录](catalog/apps.json)为准。核对某项时，在相应行写上日期、桌面或 AMR 版本、具体操作和结果，并链接到 PR、issue 或仓库内的测试记录。可使用「资料收集」「主机验证」「QEMU 验证」「真机部分通过」「真机通过」描述实际范围；遇到阻塞写明失败步骤和下一次可做的检查。新机型可在收集资料时先加入本表，确认固件匹配和可安装组件后再加入服务目录。
 
 0.1.47 增加独立的 GNOME Web 测试应用。Orange 真机已确认主窗口和网页进程的 Mali-G52 renderer、HTTPS 页面状态 200，以及 JavaScript / 存储 / Canvas / WebGL / history 检查通过；固件网页进程沙箱、触控及未测功能限制见[浏览器记录](apps/epiphany/README.md)。
+
+## MELON 采集记录（2026-12-12）
+
+真机为 X6 Pro（YDPX6-2）。以下字段来自只读命令，不含序列号、MAC 或其它设备标识。
+
+| 采集项 | 结果 | 与 Orange 的关系 |
+| --- | --- | --- |
+| `uname -m` / `uname -r` | `aarch64` / `5.10.160` | 一致，同一启动器 ABI 适用 |
+| `/proc/device-tree/compatible` | `rockchip,rk3562-melon-v10`、`rockchip,rk3562` | 板级串不同，故需独立 profile |
+| `/proc/device-tree/model` | `Rockchip RK3562 MELON LP4 V10 Board` | 板型差异 |
+| glibc | 2.36（Buildroot） | 一致 |
+| GPU | `Mali-G52 1 cores r1p0 0x7402`，`/dev/mali0` 存在 | 同族 GPU，驱动分包仍需按板准备或验证复用 |
+| DRM | `card0-DSI-1` 模式 `480x960`；另有 `card1`、`renderD128/129` | 与 Orange 的 DRM 480×960 一致 |
+| 触控与按键 | `fts_ts`（`event1`）、`rk805 pwrkey`、`adc-keys`、`Typec_Headphone` | 触控控制器与 Orange 同名 |
+| 运行时 | `/usr/lib/libquickjs.so` 636808 字节；`/usr/bin/miniapp`、`miniapp_cli` | 同族 Falcon 运行时 |
+| 音频 | 固件常驻 `bluealsa --profile=a2dp-source`，存在 `pcmC0D0p/c` | **待确认**与 Orange 0.1.46 起的 PipeWire/WirePlumber 是否冲突 |
+
+下一项验收按上表右列执行；在写入「真机通过」前，本机型只作为目录登记，不进入在线发布。
