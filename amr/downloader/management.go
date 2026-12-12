@@ -288,10 +288,9 @@ func applyLauncher(root, script, filename string) error {
 		return err
 	}
 	cmd := exec.Command("/bin/sh", copyPath, cli, filepath.Join(dir, filename))
-	// The installer must survive Falcon replacing its running slot. os/exec
-	// closes inherited lock/DRM/input descriptors; setsid separates cancellation.
+	// The installer must survive Falcon replacing its running slot.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
+	if err := startBackground(cmd); err != nil {
 		return err
 	}
 	if err := cmd.Process.Release(); err != nil {

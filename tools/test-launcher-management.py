@@ -85,6 +85,28 @@ else:
     data.parent.mkdir()
     data.write_text("keep")
     assert status()["state"] == "installed"
+    for removed in ("report", "assist-local"):
+        assert run(removed, success=False).returncode == 2
+    run("check")
+    assert json.loads((device / "manager-details.json").read_bytes()) == {"message": "已是最新版本"}
+    for framework, launcher in [(True, False), (False, True), (True, True)]:
+        newer = json.loads(catalog.read_bytes())
+        if framework:
+            newer["block"]["version"] = "0.1.49"
+            newer["hash"] = hashlib.sha256(json.dumps(newer["block"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        if launcher:
+            newer["launcher"]["version"] = "0.1.36"
+        catalog.write_text(json.dumps(newer, sort_keys=True, separators=(",", ":")))
+        run("check")
+        info = json.loads((device / "manager-details.json").read_bytes())
+        assert info.get("framework") == ("0.1.49" if framework else None)
+        assert info.get("launcher") == ("0.1.36" if launcher else None)
+        shutil.copyfile(release / "catalog.json", catalog)
+    (release / "installed.parts").write_text("".join(f"{p['name']} {p['hash']} {p['size']}\n" for p in profile["parts"]))
+    (device / ".migration-complete").touch()
+    assert "最新" in run("update").stdout
+    run("update", success=False, offline=True)
+    assert data.read_text() == "keep"
     run("storage")
     space = json.loads((device / "manager-details.json").read_bytes())
     assert space["used"] > space["reclaimable"] > 0 and space["available"] > 0
@@ -148,8 +170,9 @@ esac
     qemu = repo.parent / "downloads/qemu-host/usr/bin/qemu-aarch64"
     result = subprocess.run([str(qemu), str(native), "storage", str(device)], check=True, capture_output=True, text=True)
     assert json.loads(result.stdout)["available"] > 0
-    result = subprocess.run([str(qemu), str(native), "assist-local", str(device), package["version"]],
-                            check=True, capture_output=True, text=True, timeout=45)
-    local = device/"assist"/json.loads(result.stdout)["file"]
+    subprocess.run([str(qemu), str(native), "snapshot", str(device), "startup"],
+                   env=dict(os.environ, DENIAL_LAUNCHER_VERSION=package["version"]),
+                   check=True, capture_output=True, text=True, timeout=45)
+    local = device/"diagnostics/current.json"
     assert json.loads(local.read_bytes())["launcher"] == [package["version"]]
 print("PASS: launcher scripts, online/offline history, current/update failure, locks, retained-data uninstall/reinstall, purge and packaged ARM64 storage")

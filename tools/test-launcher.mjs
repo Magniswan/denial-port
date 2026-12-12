@@ -31,12 +31,9 @@ finish(page)
 assert.equal(calls.at(-1)[2], 'check')
 finish(page, 0, '已是最新版本')
 assert.equal(page.message, '已是最新版本')
-page.run('report')
-finish(page, 0, '诊断编号 0123456789abcdef')
-assert.equal(page.message, '诊断编号 0123456789abcdef')
 assert.equal(page.primaryMode, 'install')
 const before = calls.length
-for (const mode of ['apps', 'probe', 'remove', 'update']) page.run(mode)
+for (const mode of ['apps', 'probe', 'remove', 'update', 'report', 'assist-local']) page.run(mode)
 assert.equal(calls.length, before)
 page.run(page.primaryMode)
 assert.deepEqual(calls.at(-1), ['/workspace', '/data', 'install'])
@@ -54,6 +51,25 @@ assert.equal(calls.at(-1)[2], 'status')
 finish(page)
 assert.equal(page.primaryMode, 'desktop')
 assert.match(page.summary, /0\.1\.32/)
+for (const framework of ['', '0.1.49']) {
+  for (const launcher of ['', '0.1.41']) {
+    details = { framework, launcher, message: '检查完成' }
+    page.run('check')
+    finish(page)
+    assert.equal(page.frameworkUpdate, framework)
+    assert.equal(page.launcherUpdate, launcher)
+  }
+}
+page.show('more')
+page.updateFramework()
+assert.equal(page.view, 'home')
+assert.equal(calls.at(-1)[2], 'update')
+finish(page, 0, '安装完成')
+device.version = '0.1.49'
+finish(page)
+assert.equal(page.frameworkUpdate, '')
+assert.equal(page.launcherUpdate, '0.1.41')
+assert.equal(page.message, '安装完成')
 page.run('repair')
 assert.equal(calls.at(-1)[2], 'repair')
 finish(page, 1, 'repair failed')
@@ -177,10 +193,7 @@ for (let round = 0; round < 2; round++) {
   assert.equal(support.view, 'home')
   assert.equal(timers.size, 0)
 }
-support.show('more')
-support.run('assist-local')
-finish(support)
-assert.match(support.message, /未上传/)
+assert.doesNotMatch(read('../amr/src/pages/index/index.vue'), /上报诊断|生成本机适配报告/)
 const layoutSource = read('../amr/src/layout.js').replace(/^import [^\n]+\n/gm, '').replace('export function', 'function')
 for (const [width, height] of [[960,266], [266,960], [640,480], [800,200]]) {
   const layout = vm.runInNewContext(layoutSource + '\ndisplayLayout()', {
@@ -188,7 +201,7 @@ for (const [width, height] of [[960,266], [266,960], [640,480], [800,200]]) {
   })
   assert.ok(layout.height >= (layout.compact ? 379 : 199))
 }
-console.log('PASS: unknown board, two assistance sessions, lifecycle, rejection, job binding, offline report and layout geometry')
+console.log('PASS: unknown board, two assistance sessions, lifecycle, rejection, job binding and layout geometry')
 
 
 device = { state: 'missing', assist: 'active', welcome: 'due' }
@@ -198,6 +211,14 @@ assert.equal(calls.at(-1)[2], 'check')
 finish(afterBoot)
 assert.equal(afterBoot.view, 'home')
 assert.doesNotMatch(read('../amr/src/pages/index/index.vue'), /启动偏好|开机自动/)
+afterBoot.enterAssist()
+finish(afterBoot, 75, '上次的网络异常')
+assert.match(afterBoot.assistTitle, /正忙/)
+assert.match(afterBoot.assistText, /另一项任务/)
+afterBoot.endAssist()
+assert.equal(afterBoot.view, 'home')
+assert.equal(calls.at(-1)[2], 'assist-poll')
+assert.equal(afterBoot.assistActive, true)
 afterBoot.enterAssist()
 details = { state:'paused', code:'0081', ttl:3600 }
 finish(afterBoot)
@@ -224,4 +245,8 @@ assert.match(afterBoot.assistText, /echo hello/)
 const shellCalls = calls.length
 afterBoot.allowAssist()
 assert.equal(calls.length, shellCalls)
+details.state = 'ready'
+afterBoot.run('assist-poll')
+finish(afterBoot)
+assert.doesNotMatch(afterBoot.assistText, /echo hello/)
 console.log('PASS: session-wide shell consent explains permissions and needs no per-command action')

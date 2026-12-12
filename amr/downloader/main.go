@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -607,6 +608,22 @@ func launcherUpdate(e Reply, installed, dir, family string) error {
 	return nil
 }
 
+// Falcon passes launch.lock on a variable descriptor, alongside display and
+// input handles. os/exec preserves inherited descriptors without FD_CLOEXEC.
+// Leave the foreground locks intact and pass only explicit ExtraFiles.
+func startBackground(cmd *exec.Cmd) error {
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if fd, err := strconv.Atoi(entry.Name()); err == nil && fd > 2 {
+			syscall.CloseOnExec(fd)
+		}
+	}
+	return cmd.Start()
+}
+
 func run(a []string) error {
 	if len(a) == 5 && a[1] == "assist-worker" {
 		return assistWorker(a[2], a[3], a[4])
@@ -622,9 +639,6 @@ func run(a []string) error {
 	}
 	if len(a) == 4 && a[1] == "snapshot" {
 		return saveDiagnosticSnapshot(a[2], a[3])
-	}
-	if len(a) == 4 && a[1] == "report" {
-		return sendDiagnostics(a[2], a[3])
 	}
 	if len(a) == 2 && a[1] == "legacy" {
 		d, err := readDevice()

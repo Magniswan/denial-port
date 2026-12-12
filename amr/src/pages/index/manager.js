@@ -3,11 +3,13 @@ import { displayLayout } from '../../layout.js'
 import fallbackNotes from '../../changelog.json'
 
 const durations = [900, 3600, 14400, 43200, 86400]
+const taskBusy = '有另一项任务正在进行，请稍后重试'
 const tasks = { hardware: '硬件与驱动信息', logs: '近期错误摘要', report: '适配报告（硬件及近期错误摘要）', shell: '远程 shell 命令' }
 const actions = {
-  'assist-local': '正在生成本机报告', 'assist-poll': '正在读取协助状态', 'assist-open': '正在生成并上传报告',
+  update: '正在更新框架',
+  'assist-poll': '正在读取协助状态', 'assist-open': '正在生成并上传报告',
   'assist-allow': '正在提交授权', 'assist-close': '正在结束协助', status: '读取框架状态', install: '正在安装框架', repair: '正在修复框架', desktop: '正在进入桌面',
-  check: '正在检查更新', report: '正在上报诊断', launcher: '正在更新启动器',
+  check: '正在检查更新', launcher: '正在更新启动器',
   history: '正在读取在线更新日志', storage: '正在统计空间占用', uninstall: '正在卸载 Denial', purge: '正在卸载并清除数据' }
 const stages = { check: '检查组件', connect: '连接服务器', resume: '继续下载', download: '下载组件',
   verify: '校验文件', install: '安装组件', ready: '组件就绪', configure: '配置桌面' }
@@ -17,6 +19,7 @@ export default {
     const layout = displayLayout()
     return { compact: layout.compact, durationIndex: 1, assist: { state: 'closed' }, assistActive: false, assistTimer: null, hidden: false,
       assistError: '', seconds: 0, refreshIn: 0, ending: false, state: '', version: '', launcherVersion: '', message: '',
+      frameworkUpdate: '', launcherUpdate: '',
       detailWidth: (layout.viewport || 750) - 56, detailHeight: Math.max(70, (layout.height || 200) - (layout.compact ? 260 : 112)),
       view: 'home', notes: fallbackNotes, noteIndex: 0, space: null, clearData: false, notice: '',
       operation: '', busy: false, stopping: false, openOnReady: false, checked: false, queued: '', percent: null, timer: null }
@@ -31,6 +34,7 @@ export default {
     assistTitle() {
       if (this.ending) return '正在结束协助'
       if (this.busy && this.operation === 'assist-open') return '正在生成并上传报告'
+      if (this.assistError === taskBusy) return '启动器正忙'
       if (this.assistError) return '连接中断'
       if (this.assist.shell && this.assist.state === 'pending') return '正在处理远程任务'
       if (this.assist.shell && this.assist.state === 'sending') return '正在执行远程任务'
@@ -39,7 +43,10 @@ export default {
     assistText() {
       if (this.assistError) return this.assistError
       const a = this.assist
-      if (a.shell && ['waiting', 'ready', 'paused', 'pending', 'sending'].includes(a.state)) return '已授权远程 shell，无需逐条确认。退出启动器仍有效，可随时撤销。剩余 ' + this.timeLeft + (a.command ? '。当前命令：' + a.command : '')
+      if (a.shell && ['waiting', 'ready', 'paused', 'pending', 'sending'].includes(a.state)) {
+        const active = a.state === 'pending' || a.state === 'sending'
+        return '已授权远程 shell，无需逐条确认。退出启动器仍有效，可随时撤销。剩余 ' + this.timeLeft + (active && a.command ? '。当前命令：' + a.command : '')
+      }
       if (a.state === 'revoking') return '本机已停止。请保持此页联网重试，服务器确认前原码仍有效，最多剩余 ' + this.timeLeft
       if (a.state === 'waiting' || a.state === 'ready' || a.state === 'paused') return (a.code ? '原码可重复查看本次报告' : '旧版会话') + ' · 剩余 ' + this.timeLeft
       if (a.state === 'pending') return tasks[a.task] + ' · 请与对方核对 ' + a.job.slice(0, 6)
@@ -54,7 +61,7 @@ export default {
       if (this.installed) return this.version ? '已安装 · ' + this.version : '框架已安装'
       return { repair: '框架需要修复', missing: '框架尚未安装' }[this.state] || ''
     },
-    transfer() { return this.operation === 'install' || this.operation === 'repair' || this.operation === 'launcher' },
+    transfer() { return ['install', 'update', 'repair', 'launcher'].includes(this.operation) },
     available() { return !this.busy || this.operation === 'check' },
     note() { return this.notes[this.noteIndex] || null },
     heading() { return { more: '更多', history: '更新日志', storage: '空间占用', uninstall: '卸载 Denial', confirm: '确认卸载' }[this.view] || 'Denial 桌面' },
@@ -69,6 +76,11 @@ export default {
   },
   beforeDestroy() { this.suspend(true) },
   methods: {
+    updateFramework() {
+      if (!this.installed || !this.available) return
+      this.view = 'home'
+      this.run('update')
+    },
     repair() {
       this.view = 'home'
       this.run('repair')
@@ -101,7 +113,7 @@ export default {
     },
     endAssist() {
       if (this.view !== 'assist' || this.ending) return
-      if (!this.busy && this.assist.state === 'closed' && !this.assistError) {
+      if (!this.busy && this.assist.state === 'closed' && (!this.assistError || this.assistError === taskBusy)) {
         this.view = 'home'
         this.message = ''
         return
@@ -136,6 +148,7 @@ export default {
       this.message = ''
       this.assistError = ''
       try {
+        if (code === 75) throw new Error(taskBusy)
         if (code) throw new Error(line || '请检查网络后重试')
         const state = JSON.parse(detailsResult())
         if (state.state === 'pending' && (!tasks[state.task] || !/^[0-9a-f]{16}$/.test(state.job))) throw new Error('无效的协助请求')
@@ -175,6 +188,7 @@ export default {
       this.run(this.clearData ? 'purge' : 'uninstall')
     },
     run(mode) {
+      if (mode === 'update' && !this.installed) return
       if (this.busy && this.operation === 'check' && mode !== 'check' && actions[mode]) {
         this.queued = mode
         this.stop()
@@ -184,7 +198,7 @@ export default {
       this.operation = mode
       this.stopping = false
       this.percent = null
-      if (!mode.startsWith('assist-') || mode === 'assist-local') this.message = actions[mode]
+      if (!mode.startsWith('assist-')) this.message = actions[mode]
       try {
         const action = mode === 'assist-allow' ? mode + '-' + this.assist.job :
           mode === 'assist-open' ? mode + '-' + durations[this.durationIndex] : mode
@@ -192,7 +206,7 @@ export default {
         this.busy = true
         this.watchWorker()
       } catch (error) {
-        if (mode.startsWith('assist-') && mode !== 'assist-local') this.finishAssist(1, String(error.message || error))
+        if (mode.startsWith('assist-')) this.finishAssist(1, String(error.message || error))
         else this.message = String(error.message || error)
       }
     },
@@ -222,19 +236,24 @@ export default {
         this.run(next)
         return
       }
-      if (this.operation === 'assist-local') {
-        this.message = code ? line || '生成失败，请重试' : '已保存到 Denial 的 assist 目录，仅在本机保留，未上传'
-        return
-      }
       if (this.operation.startsWith('assist-')) { this.finishAssist(code, line); return }
+      if (this.operation === 'check') {
+        this.frameworkUpdate = ''
+        this.launcherUpdate = ''
+        if (!code) {
+          try {
+            const updates = JSON.parse(detailsResult())
+            this.frameworkUpdate = this.installed && updates.framework || ''
+            this.launcherUpdate = updates.launcher || ''
+            this.message = updates.message || line
+          } catch (_) { this.message = '更新信息读取失败，请重试' }
+          return
+        }
+      }
       if (code !== 0) {
         this.message = this.stopping ? '已停止，可以重试' : code === 75 ? '有另一项任务正在进行' :
-          /^DENIAL_SESSION_RESTORED\b/.test(line) ? '系统桌面已恢复，可上报诊断排查退出原因' : line || '操作失败（' + code + '）'
+          /^DENIAL_SESSION_RESTORED\b/.test(line) ? '系统桌面已恢复，可通过远程协助排查退出原因' : line || '操作失败（' + code + '）'
         if (this.operation === 'history' && !this.stopping) this.message = '在线日志暂不可用，可查看内置记录'
-        return
-      }
-      if (this.operation === 'report' || this.operation === 'check') {
-        this.message = line
         return
       }
       if (this.operation === 'history' || this.operation === 'storage') {
@@ -249,7 +268,7 @@ export default {
         } catch (_) { this.message = '读取失败，请重试' }
         return
       }
-      if (this.operation === 'launcher') { this.message = line; return }
+      if (this.operation === 'launcher') { this.launcherUpdate = ''; this.message = line; return }
       if (this.operation === 'uninstall' || this.operation === 'purge') {
         this.notice = line
         this.view = 'home'
@@ -259,6 +278,7 @@ export default {
       if (this.operation === 'status') {
         try {
           const device = JSON.parse(statusResult())
+          if (device.version !== this.version || device.state !== this.state) this.frameworkUpdate = ''
           this.state = device.state
           this.version = device.version || ''
           this.assistActive = device.assist === 'active'
@@ -273,6 +293,10 @@ export default {
           }
         } catch (_) { this.message = '状态读取失败，请重试' }
       } else {
+        if (this.operation === 'update') {
+          this.frameworkUpdate = ''
+          this.notice = line
+        }
         this.run('status')
       }
     },

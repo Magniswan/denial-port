@@ -1,4 +1,5 @@
 """Run on Linux. Uses a temporary database, loopback and a host-only build."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -166,8 +167,14 @@ class ServiceTest(unittest.TestCase):
                        check=True, cwd=src, env=dict(os.environ, GO111MODULE="off"))
 
         def run(mode, success=True):
-            p = subprocess.run(["sh", repo/"amr/framework-launcher.sh", assets, device,
-                                "assist-"+mode, self.root/"legacy"], capture_output=True, timeout=15)
+            # Like Falcon, pass launch.lock on an arbitrary high descriptor.
+            # Every subsequent action must still acquire it while assist runs.
+            with (device/"launch.lock").open("w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with os.fdopen(fcntl.fcntl(lock, fcntl.F_DUPFD, 71), "w") as inherited:
+                    p = subprocess.run(["sh", repo/"amr/framework-launcher.sh", assets, device,
+                                        "assist-"+mode, self.root/"legacy"], capture_output=True,
+                                       pass_fds=(inherited.fileno(),), timeout=15)
             self.assertEqual(p.returncode == 0, success, (p.stdout, p.stderr))
             if success:
                 details = (device/"manager-details.json").read_text()
@@ -179,8 +186,7 @@ class ServiceTest(unittest.TestCase):
                                                        "--db", self.db, *args]))
 
         self.assertEqual(run("poll")["state"], "closed")
-        local = run("local")
-        self.assertIn("arch", json.loads((device/"assist"/local["file"]).read_text()))
+        run("local", False)
         opened = run("open-14400")
         run("allow-"+"0"*16, False)
         pair = cli("pair", opened["code"])

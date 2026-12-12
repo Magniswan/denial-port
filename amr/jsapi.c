@@ -151,10 +151,9 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
                             !strcmp(mode, "assist-open-86400") ? "assist-open-86400" :
                             !strcmp(mode, "assist-close") ? "assist-close" :
                             approved[0] ? approved :
-                            !strcmp(mode, "assist-local") ? "assist-local" :
                             !strcmp(mode, "assist-poll") ? "assist-poll" :
-                            !strcmp(mode, "report") ? "report" :
                             !strcmp(mode, "install") ? "install" :
+                            !strcmp(mode, "update") ? "update" :
                             !strcmp(mode, "repair") ? "repair" :
                             !strcmp(mode, "launcher") ? "launcher" :
                             !strcmp(mode, "history") ? "history" :

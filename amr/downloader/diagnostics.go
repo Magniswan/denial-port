@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,19 +35,22 @@ func newerVersion(target, current string) bool {
 
 func describeUpdates(reply Reply, release Release, current, launcher, family string) error {
 	var notices []string
+	updates := map[string]string{}
 	target := reply.Launcher
 	if target.ABI == "" {
 		target.ABI = "falcon-aarch64-glibc"
 	}
 	if target.ABI == family && target.AppID == "8001779591038452" && digest.MatchString(target.Hash) &&
 		target.Size > 0 && newerVersion(target.Version, launcher) {
-		notices = append(notices, "安装器可更新至 "+target.Version)
+		updates["launcher"] = target.Version
+		notices = append(notices, "启动器可更新至 "+target.Version)
 	}
 	if current != "" {
 		_, installed, err := readRelease(filepath.Join(current, "catalog.json"))
 		if err != nil || installed.Profile != release.Profile {
 			notices = append(notices, "可用框架 "+release.Version)
 		} else if newerVersion(release.Version, installed.Version) {
+			updates["framework"] = release.Version
 			notices = append(notices, "框架可更新至 "+release.Version)
 		}
 	} else {
@@ -57,8 +59,8 @@ func describeUpdates(reply Reply, release Release, current, launcher, family str
 	if len(notices) == 0 {
 		notices = append(notices, "已是最新版本")
 	}
-	fmt.Println(strings.Join(notices, " · "))
-	return nil
+	updates["message"] = strings.Join(notices, " · ")
+	return json.NewEncoder(os.Stdout).Encode(updates)
 }
 
 func probeText(path string) string {
@@ -601,27 +603,4 @@ func restoreDiagnosticSnapshots(data diagnosticReport, root string) {
 		}
 		data.add("collection", "snapshot_"+name+" status=ok")
 	}
-}
-
-func sendDiagnostics(root, version string) error {
-	data := collectDiagnostics(root, version, "report")
-	restoreDiagnosticSnapshots(data, root)
-	payload, err := diagnosticPayload(data)
-	if err != nil {
-		return err
-	}
-	c := client("")
-	c.Timeout = 12 * time.Second
-	resp, err := c.Post(origin+"/denial/v1/reports", "application/json", bytes.NewReader(payload))
-	if err != nil {
-		return errors.New("诊断上报失败，请检查网络后重试")
-	}
-	defer resp.Body.Close()
-	var receipt struct{ ID string }
-	if resp.StatusCode != 201 || json.NewDecoder(io.LimitReader(resp.Body, 512)).Decode(&receipt) != nil ||
-		!regexp.MustCompile("^[a-f0-9]{16}$").MatchString(receipt.ID) {
-		return fmt.Errorf("诊断上报失败（HTTP %d）", resp.StatusCode)
-	}
-	fmt.Println("诊断编号 " + receipt.ID)
-	return nil
 }

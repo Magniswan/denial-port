@@ -13,8 +13,11 @@
     </div>
     <div :class="compact ? 'actions column' : 'actions'">
       <div v-if="!busy || operation === 'check'" class="button primary" @click="run(primaryMode)"><text class="primary-text">{{ primaryLabel }}</text></div>
+      <div v-if="available && (frameworkUpdate || launcherUpdate)" class="actions">
+        <div v-if="frameworkUpdate" class="button support" @click="updateFramework"><text class="secondary-text">更新框架</text></div>
+        <div v-if="launcherUpdate" class="button support" @click="run('launcher')"><text class="secondary-text">更新启动器</text></div>
+      </div>
       <div v-if="available" class="button support" @click="enterAssist"><text class="secondary-text">{{ assistActive ? '协助中' : '远程协助' }}</text></div>
-      <div v-if="!busy || operation === 'check'" class="button secondary" @click="run('report')"><text class="secondary-text">上报诊断</text></div>
       <div v-if="available" class="button secondary" @click="show('more')"><text class="secondary-text">更多</text></div>
       <div v-if="busy && transfer" class="button secondary" @click="stop"><text class="secondary-text">{{ stopping ? '正在停止' : '停止' }}</text></div>
     </div>
@@ -44,14 +47,14 @@
         <div v-if="view === 'more'">
           <text class="summary">启动器 {{ launcherVersion }}{{ version ? ' · 框架 ' + version : '' }}</text>
           <div :class="compact ? 'actions column' : 'actions'">
+            <div v-if="available && installed" class="button secondary" @click="updateFramework"><text class="secondary-text">更新框架</text></div>
             <div v-if="available" class="button secondary" @click="run('launcher')"><text class="secondary-text">更新启动器</text></div>
             <div v-if="available" class="button secondary" @click="show('history')"><text class="secondary-text">更新日志</text></div>
-            <div v-if="available" class="button secondary" @click="show('storage')"><text class="secondary-text">空间占用</text></div>
-            <div v-if="available" class="button secondary" @click="show('uninstall')"><text class="secondary-text">卸载 Denial</text></div>
           </div>
           <div :class="compact ? 'actions column' : 'actions'">
-            <div v-if="available" class="button support" @click="run('assist-local')"><text class="secondary-text">生成本机适配报告</text></div>
             <div v-if="available && installed" class="button secondary" @click="repair"><text class="secondary-text">修复框架</text></div>
+            <div v-if="available" class="button secondary" @click="show('storage')"><text class="secondary-text">空间占用</text></div>
+            <div v-if="available" class="button secondary" @click="show('uninstall')"><text class="secondary-text">卸载 Denial</text></div>
           </div>
         </div>
         <div v-if="view === 'history' && note">

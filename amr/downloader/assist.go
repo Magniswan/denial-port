@@ -339,7 +339,7 @@ func assist(root, version, op string) error {
 	duration := durations[op]
 	if duration != 0 {
 		op = "assist-open"
-	} else if strings.HasPrefix(op, "assist-open") {
+	} else if op != "assist-poll" && op != "assist-close" && !strings.HasPrefix(op, "assist-allow-") {
 		return invalidSession
 	}
 	if _, err := managedRoot(root); err != nil {
@@ -358,18 +358,6 @@ func assist(root, version, op string) error {
 	s, valid := assistRead(path, boot)
 	closed := assistView{State: "closed"}
 	emit := func(v assistView) error { return json.NewEncoder(os.Stdout).Encode(v) }
-	if op == "assist-local" {
-		output, err := assistCollect(root, version, "report")
-		if err != nil {
-			return err
-		}
-		name := fmt.Sprintf("audit-%019d-local.json", time.Now().UnixNano())
-		if err := assistWrite(filepath.Join(dir, name), json.RawMessage(output)); err != nil {
-			return err
-		}
-		assistPrune(dir)
-		return json.NewEncoder(os.Stdout).Encode(map[string]string{"file": name})
-	}
 	if boot == "" && op != "assist-close" {
 		return invalidSession
 	}
@@ -414,6 +402,8 @@ func assist(root, version, op string) error {
 		if !valid {
 			return errors.New("上一项诊断正在结束，请稍后重试")
 		}
+		// A cached ticket may describe a previous job while the worker is busy.
+		s.Command = ""
 		s.State = "sending"
 		return emit(s.assistView)
 	}
@@ -434,7 +424,7 @@ func assist(root, version, op string) error {
 		}
 		cmd := exec.Command(exe, "assist-once", root, version, s.Job)
 		cmd.ExtraFiles = []*os.File{lock}
-		if err := cmd.Start(); err != nil {
+		if err := startBackground(cmd); err != nil {
 			return err
 		}
 		cmd.Process.Release()
@@ -589,15 +579,13 @@ func startAssistWorker(root, version string, s assistSession) {
 	if !s.Shell {
 		return
 	}
-	// install-online.sh owns this flock. A detached worker must not retain it.
-	syscall.CloseOnExec(8)
 	exe, err := os.Executable()
 	if err != nil {
 		return
 	}
 	cmd := exec.Command(exe, "assist-worker", root, version, s.ID)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if cmd.Start() == nil {
+	if startBackground(cmd) == nil {
 		cmd.Process.Release()
 	}
 }
