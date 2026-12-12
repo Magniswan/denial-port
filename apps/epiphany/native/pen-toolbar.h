@@ -2,5 +2,5 @@
 #pragma once
 #include "ephy-window.h"
 
-GtkWidget *pen_toolbar_new (EphyWindow *window);
+GtkWidget *pen_toolbar_new (EphyWindow *window, GtkWidget *deck);
 void pen_toolbar_focus_address (GtkWidget *toolbar);

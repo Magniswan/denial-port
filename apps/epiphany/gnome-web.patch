@@ -35,7 +35,7 @@
    'ephy-tab-view.c',
    'ephy-web-extension-dialog.c',
    'ephy-window.c',
-+  'pen-toolbar.c',
++  'pen-toolbar.c', 'pen-library.c',
    'context-menu-commands.c',
    'preferences/clear-data-view.c',
    'preferences/ephy-data-view.c',
@@ -97,7 +97,7 @@
    gtk_container_add (GTK_CONTAINER (window->main_deck), GTK_WIDGET (window->pages_view));
 -  gtk_container_add (GTK_CONTAINER (window), GTK_WIDGET (window->main_deck));
 +  layout = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-+  window->pen_toolbar = pen_toolbar_new (window);
++  window->pen_toolbar = pen_toolbar_new (window, window->main_deck);
 +  gtk_box_pack_start (GTK_BOX (layout), window->pen_toolbar, FALSE, FALSE, 0);
 +  gtk_box_pack_start (GTK_BOX (layout), window->main_deck, TRUE, TRUE, 0);
 +  gtk_container_add (GTK_CONTAINER (window), layout);
@@ -220,3 +220,17 @@
 +
    value = g_settings_get_enum (settings, key);
    switch (value) {
+--- a/lib/ephy-file-helpers.c
++++ b/lib/ephy-file-helpers.c
+@@ -828,1 +828,11 @@
++  if (g_getenv ("DENIAL_WEB_BUNDLE")) {
++    g_autofree char *start = g_build_filename (g_getenv ("DENIAL_WEB_BUNDLE"), "start.sh", NULL);
++    const char *args[] = { start, "--incognito-mode", "--profile", ephy_profile_dir (), "--", uri, NULL };
++    if (!g_spawn_async (NULL, (char **)args, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, &error)) {
++      g_warning ("Couldn't open private window: %s", error->message);
++      g_error_free (error);
++    }
++    return;
++  }
++
+   command = g_strdup_printf ("epiphany --incognito-mode --profile %s ", ephy_profile_dir ());

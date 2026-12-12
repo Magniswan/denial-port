@@ -48,7 +48,9 @@ for locale in zh_CN zh_TW; do
     mkdir -p "$bundle/share/locale/$locale/LC_MESSAGES"
     cp "$debs/usr/share/locale/$locale/LC_MESSAGES/"*.mo "$bundle/share/locale/$locale/LC_MESSAGES/"
 done
-cp -R "$debs/usr/share/epiphany-browser" "$bundle/share/"
+# The other Debian data entry is a dangling link into /etc/gnome.
+install -Dm644 "$debs/usr/share/epiphany-browser/default-bookmarks.rdf" \
+    "$bundle/share/epiphany-browser/default-bookmarks.rdf"
 schema=$bundle/share/glib-2.0/schemas
 cp "$work/source/data/org.gnome.epiphany.gschema.xml" "$work/build/data/org.gnome.Epiphany.enums.xml" "$schema/"
 glib-compile-schemas --strict "$schema"

@@ -5,6 +5,7 @@
   {"component":"launcher","version":"0.1.37","title":"一次确认分享适配报告","text":"确认后上传本次适配报告并显示四位配对码。管理员凭码直接查看，五分钟内未配对则删除。后续新采集仍需单独确认。"},
   {"component":"launcher","version":"0.1.36","title":"远程协助与适配报告","text":"首页增加远程协助和本机适配报告，未适配的设备也可使用。可选重启后首次打开启动器时显示协助说明。每次采集前显示具体内容并请求确认，可随时结束协助。"},
   {"component":"launcher","version":"0.1.35","title":"启动器管理功能","text":"增加应用内更新启动器、更新日志和空间占用查看。支持卸载 Denial，默认保留个人数据，也可确认后清除本目录数据。"},
+  {"component":"framework","version":"0.1.49","title":"浏览器工具与小屏菜单","text":"网页浏览器新增书签、历史记录、下载管理、页内查找、缩放和无痕窗口，可选择搜索引擎、设置主页和清理浏览数据。"},
   {"component":"framework","version":"0.1.48","title":"桌面稳定性与音频恢复","text":"合入上游稳定性修复，改进音频恢复；蓝牙重连保留用户选择的音量。"},
   {"component":"framework","version":"0.1.47","title":"独立网页浏览器","text":"增加可单独安装和卸载的网页浏览器测试版，沿用桌面蓝牙音频链路。"},
   {"component":"framework","version":"0.1.46","title":"蓝牙音频升级","text":"集成 PipeWire / WirePlumber，加入 AAC 与 LDAC 支持。进入桌面时交接音频服务，退出后恢复原厂服务。"},

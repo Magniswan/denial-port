@@ -1,11 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+
+import 'panels.dart';
 
 void main() => runApp(
   MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff256753)),
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff166654)),
       fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif'],
       useMaterial3: true,
     ),
@@ -15,34 +19,61 @@ void main() => runApp(
 
 class NavigationBarView extends StatefulWidget {
   const NavigationBarView({super.key});
-
   @override
   State<NavigationBarView> createState() => _NavigationBarState();
 }
 
 class _NavigationBarState extends State<NavigationBarView> {
-  static const channel = MethodChannel('denial/epiphany');
   final address = TextEditingController();
   final focus = FocusNode();
-  String location = '';
-  bool back = false, forward = false, loading = false;
-  int tabs = 1;
-  double progress = 0;
+  final query = TextEditingController();
+  final searchFocus = FocusNode();
+  Map state = {};
+  String? panel;
+  bool finding = false;
+  int? matches;
+  Timer? debounce;
+  String get location => state['uri'] ?? '';
 
   @override
   void initState() {
     super.initState();
-    focus.addListener(onFocus);
-    channel.setMethodCallHandler((call) async {
-      if (call.method == 'state') update(call.arguments as Map);
-      if (call.method == 'focus') {
-        focus.requestFocus();
+    focus.addListener(() {
+      if (focus.hasFocus) {
         selectAddress();
+      } else {
+        address.text = location;
       }
-      if (call.method == 'blur') focus.unfocus();
     });
-    channel.invokeMapMethod<String, dynamic>('ready').then((state) {
-      if (mounted && state != null) update(state);
+    channel.setMethodCallHandler((call) async {
+      switch (call.method) {
+        case 'state':
+          update(call.arguments);
+        case 'focus':
+          await dismiss();
+          if (!mounted) return;
+          await channel.invokeMethod('editAddress');
+          focus.requestFocus();
+          selectAddress();
+        case 'blur':
+          FocusManager.instance.primaryFocus?.unfocus();
+        case 'dismiss':
+          await dismiss();
+          await channel.invokeMethod('focusPage');
+        case 'matches':
+          if (finding && query.text.isNotEmpty) {
+            setState(() => matches = call.arguments as int);
+          }
+      }
+    });
+    channel.invokeMethod('ready').then(update);
+  }
+
+  void update(dynamic data) {
+    if (!mounted || data == null) return;
+    setState(() {
+      state = data as Map;
+      if (!focus.hasFocus && address.text != location) address.text = location;
     });
   }
 
@@ -53,43 +84,137 @@ class _NavigationBarState extends State<NavigationBarView> {
     );
   }
 
-  void onFocus() {
-    if (focus.hasFocus) {
-      selectAddress();
-    } else {
-      address.text = location;
-    }
-  }
-
-  void update(Map state) {
+  Future<void> dismiss() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (!mounted) return;
+    debounce?.cancel();
+    final wasPanel = panel != null;
+    final wasFinding = finding;
     setState(() {
-      location = state['uri'] as String;
-      if (!focus.hasFocus && address.text != location) address.text = location;
-      back = state['back'] as bool;
-      forward = state['forward'] as bool;
-      loading = state['loading'] as bool;
-      progress = state['progress'] as double;
-      tabs = state['tabs'] as int;
+      panel = null;
+      finding = false;
+      query.clear();
+      matches = null;
     });
+    if (wasFinding) await channel.invokeMethod('endFind');
+    if (wasPanel) update(await channel.invokeMethod('panel', false));
   }
 
-  void action(String name, [String? value]) {
+  Future<void> open(String name) async {
     focus.unfocus();
-    channel.invokeMethod<void>(name, value);
+    setState(() => panel = name);
+    update(await channel.invokeMethod('panel', true));
+  }
+
+  Future<void> action(String name, [Object? arg]) async {
+    await dismiss();
+    if (!mounted) return;
+    if (name == 'find') {
+      setState(() => finding = true);
+      await channel.invokeMethod('editAddress');
+      await channel.invokeMethod('find', '');
+      if (mounted && finding) searchFocus.requestFocus();
+    } else {
+      await channel.invokeMethod(name, arg);
+    }
   }
 
   @override
   void dispose() {
     channel.setMethodCallHandler(null);
+    debounce?.cancel();
     focus.dispose();
     address.dispose();
+    query.dispose();
+    searchFocus.dispose();
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final narrow = MediaQuery.sizeOf(context).width < 480;
-    final colors = Theme.of(context).colorScheme;
+  Widget button(
+    IconData icon,
+    String label,
+    VoidCallback? press, {
+    Widget? child,
+  }) => IconButton(
+    tooltip: label,
+    onPressed: press,
+    icon: child ?? Icon(icon, size: 21),
+    style: IconButton.styleFrom(
+      padding: EdgeInsets.zero,
+      minimumSize: const Size(38, 40),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
+  );
+
+  Widget findBar(bool narrow) {
+    final field = TextField(
+      controller: query,
+      focusNode: searchFocus,
+      onTap: () => channel.invokeMethod('editAddress'),
+      textInputAction: TextInputAction.search,
+      onChanged: (text) {
+        debounce?.cancel();
+        setState(() => matches = null);
+        debounce = Timer(
+          const Duration(milliseconds: 180),
+          () => channel.invokeMethod('find', text),
+        );
+      },
+      onSubmitted: (text) {
+        debounce?.cancel();
+        channel.invokeMethod('find', text);
+      },
+      decoration: const InputDecoration(
+        hintText: '在网页中查找',
+        isDense: true,
+        prefixIcon: Icon(Icons.search),
+      ),
+    );
+    final controls = [
+      Text(
+        matches == null
+            ? ''
+            : matches! > 1000
+            ? '1000+'
+            : '$matches 处',
+        style: const TextStyle(fontSize: 13),
+      ),
+      button(
+        Icons.keyboard_arrow_up,
+        '上一处',
+        () => channel.invokeMethod('findPrev'),
+      ),
+      button(
+        Icons.keyboard_arrow_down,
+        '下一处',
+        () => channel.invokeMethod('findNext'),
+      ),
+      button(Icons.close, '关闭查找', () => action('focusPage')),
+    ];
+    return narrow
+        ? Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              SizedBox(height: 42, child: field),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: controls,
+              ),
+            ],
+          )
+        : Row(
+            children: [
+              Expanded(child: field),
+              ...controls,
+            ],
+          );
+  }
+
+  Widget navigation(bool narrow, ColorScheme colors) {
+    final loading = state['loading'] == true;
+    final private = state['private'] == true;
+    final secure = state['secure'] == true;
+    final tabs = state['tabs'] ?? 1;
     final field = SizedBox(
       height: 40,
       child: TextField(
@@ -99,16 +224,25 @@ class _NavigationBarState extends State<NavigationBarView> {
         textInputAction: TextInputAction.go,
         autocorrect: false,
         enableSuggestions: false,
-        onTap: () => channel.invokeMethod<void>('editAddress'),
-        maxLines: 1,
+        onTap: () => channel.invokeMethod('editAddress'),
         style: const TextStyle(fontSize: 15),
         decoration: InputDecoration(
-          hintText: '搜索或输入网址',
-          hintStyle: TextStyle(color: colors.onSurfaceVariant),
+          hintText: private ? '无痕搜索或输入网址' : '搜索或输入网址',
           filled: true,
-          fillColor: colors.surfaceContainerHigh,
-          prefixIcon: const Icon(Icons.language, size: 19),
-          prefixIconConstraints: const BoxConstraints(minWidth: 37),
+          fillColor: private
+              ? colors.tertiaryContainer
+              : colors.surfaceContainerHigh,
+          prefixIcon: Icon(
+            private
+                ? Icons.visibility_off_outlined
+                : secure
+                ? Icons.lock_outline
+                : location.isEmpty
+                ? Icons.search
+                : Icons.info_outline,
+            size: 18,
+          ),
+          prefixIconConstraints: const BoxConstraints(minWidth: 34),
           isDense: true,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 10,
@@ -118,45 +252,40 @@ class _NavigationBarState extends State<NavigationBarView> {
             borderRadius: BorderRadius.circular(12),
             borderSide: BorderSide.none,
           ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(color: colors.primary),
-          ),
         ),
+        onEditingComplete: () {},
         onSubmitted: (value) {
           if (value.trim().isNotEmpty) action('navigate', value.trim());
         },
       ),
     );
-    Widget button(
-      IconData icon,
-      String label,
-      String method, {
-      bool enabled = true,
-    }) => IconButton(
-      tooltip: label,
-      constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-      onPressed: enabled ? () => action(method) : null,
-      icon: Icon(icon, size: 22),
-    );
     final navigation = [
-      button(Icons.arrow_back, '后退', 'back', enabled: back),
-      button(Icons.arrow_forward, '前进', 'forward', enabled: forward),
+      button(
+        Icons.arrow_back,
+        '后退',
+        state['back'] == true ? () => action('back') : null,
+      ),
+      button(
+        Icons.arrow_forward,
+        '前进',
+        state['forward'] == true ? () => action('forward') : null,
+      ),
       button(
         loading ? Icons.close : Icons.refresh,
         loading ? '停止' : '刷新',
-        'reload',
+        () => action('reload'),
       ),
     ];
-    final tabControls = [
-      button(Icons.add, '新建标签页', 'newTab'),
-      IconButton(
-        tooltip: '标签页 ($tabs)',
-        constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-        onPressed: () => action('tabs'),
-        icon: Container(
+    final tools = [
+      button(Icons.add, '新建标签页', () => action('newTab')),
+      button(
+        Icons.tab,
+        '标签页 ($tabs)',
+        () => open('tabs'),
+        child: Container(
           alignment: Alignment.center,
-          constraints: const BoxConstraints(minWidth: 23, minHeight: 23),
+          constraints: const BoxConstraints(minWidth: 22),
+          height: 22,
           decoration: BoxDecoration(
             border: Border.all(color: colors.onSurface, width: 1.5),
             borderRadius: BorderRadius.circular(5),
@@ -167,41 +296,72 @@ class _NavigationBarState extends State<NavigationBarView> {
           ),
         ),
       ),
+      button(
+        Icons.more_vert,
+        '菜单',
+        () => open('menu'),
+        child: Badge(
+          isLabelVisible: state['downloading'] == true,
+          child: const Icon(Icons.more_vert),
+        ),
+      ),
     ];
+    return narrow
+        ? Column(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              field,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [...navigation, ...tools],
+              ),
+            ],
+          )
+        : Row(
+            children: [
+              ...navigation,
+              Expanded(child: field),
+              ...tools,
+            ],
+          );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Material(
       color: colors.surface,
-      child: Column(
-        children: [
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: narrow
-                  ? Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        field,
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [...navigation, ...tabControls],
-                        ),
-                      ],
-                    )
-                  : Row(
-                      children: [
-                        ...navigation,
-                        Expanded(child: field),
-                        ...tabControls,
-                      ],
-                    ),
-            ),
-          ),
-          SizedBox(
-            height: 2,
-            child: loading
-                ? LinearProgressIndicator(value: progress)
-                : Divider(height: 1, color: colors.outlineVariant),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // GTK and Flutter resize on separate frames during rotation and panel transitions.
+          if (box.maxWidth < 232 || box.maxHeight < 44)
+            return const SizedBox.shrink();
+          if (panel != null) {
+            if (box.maxHeight < 120) return const SizedBox.shrink();
+            return BrowserPanels(initial: panel!, state: state, action: action);
+          }
+          final narrow = box.maxWidth < 480;
+          if (narrow && box.maxHeight < 88) return const SizedBox.shrink();
+          return Column(
+            children: [
+              const Spacer(),
+              SizedBox(
+                height: narrow ? 86 : 42,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: finding ? findBar(narrow) : navigation(narrow, colors),
+                ),
+              ),
+              const Spacer(),
+              SizedBox(
+                height: 2,
+                child: state['loading'] == true
+                    ? LinearProgressIndicator(value: state['progress'])
+                    : Divider(height: 1, color: colors.outlineVariant),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

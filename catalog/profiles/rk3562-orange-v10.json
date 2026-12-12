@@ -5,7 +5,7 @@
   "kernel": "5.10.160",
   "compatible": "rockchip,rk3562-orange-v10",
   "protocol": 1,
-  "version": "0.1.48",
+  "version": "0.1.49",
   "baseParts": ["shared", "runtime", "desktop", "gpu-orange", "program"],
   "deviceParts": ["program", "gpu-orange", "rk3562-codecs"],
   "apps": ["localsend", "piliplus", "yeteasemusic", "fluffychat", "epiphany"]

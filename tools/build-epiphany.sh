@@ -17,7 +17,7 @@ while read -r digest file; do
 done < "$app/inputs.sha256"
 tar -xJf epiphany-browser_43.1.orig.tar.xz --strip-components=1 -C "$work/source"
 patch --no-backup-if-mismatch -s -p1 -d "$work/source" < "$app/gnome-web.patch"
-cp "$app/native/pen-toolbar."{c,h} "$work/source/src/"
+cp "$app/native/pen-"{toolbar,library}.{c,h} "$work/source/src/"
 cat > "$work/pc/flutter-embedder.pc" <<'PC'
 Name: flutter-embedder
 Description: Flutter GTK embedder
