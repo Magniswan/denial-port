@@ -47,10 +47,11 @@ type Launcher struct {
 	Size                      int64
 }
 type Reply struct {
-	Launcher Launcher
-	Block    json.RawMessage
-	Hash     string
-	Mirrors  []Mirror
+	Launcher  Launcher
+	Block     json.RawMessage
+	Hash      string
+	Mirrors   []Mirror
+	Changelog []Change
 }
 
 func sum(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
@@ -607,6 +608,15 @@ func launcherUpdate(e Reply, installed, dir, family string) error {
 }
 
 func run(a []string) error {
+	if len(a) == 5 && a[1] == "assist-once" {
+		return assistOnce(a[2], a[3], a[4])
+	}
+	if len(a) == 4 && strings.HasPrefix(a[1], "assist-") {
+		return assist(a[2], a[3], a[1])
+	}
+	if handled, err := manage(a); handled {
+		return err
+	}
 	if len(a) == 4 && a[1] == "snapshot" {
 		return saveDiagnosticSnapshot(a[2], a[3])
 	}
@@ -623,7 +633,7 @@ func run(a []string) error {
 		}
 		return nil
 	}
-	if (len(a) == 4 && a[1] == "preview") || (len(a) == 5 && a[1] == "status") {
+	if (len(a) == 4 && a[1] == "preview") || ((len(a) == 5 || len(a) == 6) && a[1] == "status") {
 		d, err := readDevice()
 		if err != nil {
 			return err
@@ -634,9 +644,22 @@ func run(a []string) error {
 			if installed.Profile != "" {
 				profile = installed
 			}
+			active := ""
+			welcome := "off"
+			startup := startupCompatibility(d.Compatible[0], d.Kernel, "/etc/init.d/S99-auto-reboot", "/userdata/rockchip-test/power_lost_test.sh")
+			failure := ""
+			if len(a) == 6 {
+				welcome = welcomeState(a[5], probeText("/proc/sys/kernel/random/boot_id"))
+				if _, ok := assistRead(filepath.Join(a[5], "assist/ticket"), probeText("/proc/sys/kernel/random/boot_id")); ok {
+					active = "active"
+				}
+				if data, err := os.ReadFile(filepath.Join(a[5], "launcher-updates/failed")); err == nil {
+					failure = strings.TrimSpace(string(data))
+				}
+			}
 			return json.NewEncoder(os.Stdout).Encode(map[string]string{
 				"state": state, "profile": profile.Profile, "board": d.Compatible[0],
-				"arch": d.Arch, "kernel": d.Kernel, "version": installed.Version, "launcher": a[4]})
+				"arch": d.Arch, "kernel": d.Kernel, "version": installed.Version, "launcher": a[4], "launcherFailure": failure, "assist": active, "welcome": welcome, "startup": startup})
 		}
 		if previewErr != nil {
 			return previewErr

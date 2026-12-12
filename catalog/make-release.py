@@ -75,6 +75,18 @@ def append_release(args):
     encoded = json.dumps(release, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
     digest = hashlib.sha256(encoded).hexdigest()
     entry = dict(hash=digest, block=release, mirrors=mirrors)
+    notes = args.catalog / "changelog.json"
+    if notes.exists():
+        changes = json.loads(notes.read_bytes())
+        if (not isinstance(changes, list) or len(changes) > 24 or any(
+                not isinstance(c, dict) or set(c) != {"component", "version", "title", "text"}
+                or c["component"] not in ("launcher", "framework")
+                or not all(isinstance(c[k], str) for k in ("version", "title", "text"))
+                or not re.fullmatch(r"\d+\.\d+\.\d+", c["version"])
+                or not 0 < len(c["title"].encode()) <= 120 or not 0 < len(c["text"].encode()) <= 1200
+                for c in changes)):
+            raise ValueError("Invalid release notes")
+        entry["changelog"] = changes
     if args.launcher:
         entry["launcher"] = launcher_target(args.launcher, release, args.catalog)
     elif previous and "launcher" in previous:

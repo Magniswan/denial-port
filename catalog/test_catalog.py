@@ -14,6 +14,34 @@ from profile_catalog import load_catalog, release_header
 
 
 class CatalogTest(unittest.TestCase):
+    def test_changelog_refresh_preserves_sealed_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "state"
+            manifest = root / "release.json"
+            manifest.write_text(json.dumps(dict(profile="test", version="1.0.0", parts=[])))
+            mirrors = root / "mirrors.json"
+            mirrors.write_text("[]")
+            notes = root / "changelog.json"
+            changes = [dict(component="launcher", version="1.0.0", title="Update", text="New launcher features")]
+            notes.write_text(json.dumps(changes))
+            command = [sys.executable, str(Path(__file__).with_name("make-release.py")),
+                       str(manifest), str(mirrors), str(state), "--catalog", str(root)]
+            subprocess.run(command, check=True, capture_output=True)
+            first = json.loads((state / "catalog.json").read_bytes())[0]
+            self.assertEqual(first["changelog"], changes)
+            changes[0]["text"] = "Updated explanation"
+            notes.write_text(json.dumps(changes))
+            subprocess.run(command, check=True, capture_output=True)
+            second = json.loads((state / "catalog.json").read_bytes())[0]
+            self.assertEqual(second["changelog"], changes)
+            self.assertEqual((first["hash"], first["block"]), (second["hash"], second["block"]))
+            sealed = (state / "catalog.json").read_bytes()
+            changes[0]["text"] = "x" * 1201
+            notes.write_text(json.dumps(changes))
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            self.assertEqual((state / "catalog.json").read_bytes(), sealed)
+
     def test_runtime_diagnostic_fields_and_legacy_reports(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "reports.sqlite3"

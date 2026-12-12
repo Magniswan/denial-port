@@ -61,7 +61,10 @@ with tempfile.TemporaryDirectory() as temp:
         '"/proc/device-tree/compatible"', json.dumps(str(base / "compatible"))))
     diagnostics = base / "diagnostics.go"
     shutil.copyfile(root / "amr/downloader/diagnostics.go", diagnostics)
-    subprocess.run([os.environ.get("GO","go"),"build","-o",str(planner),str(host_source),str(diagnostics)],check=True)
+    shutil.copyfile(root / "amr/downloader/assist.go", base / "assist.go")
+    management = base / "management.go"
+    shutil.copyfile(root / "amr/downloader/management.go", management)
+    subprocess.run([os.environ.get("GO","go"),"build","-o",str(planner),str(host_source),str(diagnostics),str(management),str(base / "assist.go")],check=True)
     helper=assets/"denial-fetch"
     helper.write_text("""#!/usr/bin/env python3
 import json,sys,shutil,hashlib,os,subprocess

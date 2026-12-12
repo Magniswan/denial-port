@@ -1,0 +1,352 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Only fixed read-only collectors. No operator-supplied command, argument,
+// filename, address or executable is passed to the device.
+const assistURL = origin + "/denial/assist/v1"
+
+type assistView struct {
+	ID    string `json:"id"`
+	Code  string `json:"code,omitempty"`
+	State string `json:"state"`
+	Task  string `json:"task,omitempty"`
+	Job   string `json:"job,omitempty"`
+	TTL   int    `json:"ttl"`
+}
+type assistSession struct {
+	assistView
+	Key, Boot string
+	Until     int64
+}
+
+var jobPattern = regexp.MustCompile("^[0-9a-f]{16}$")
+var codePattern = regexp.MustCompile("^[0-9]{4}$")
+var offline = errors.New("协助服务未连接，请检查网络后重试")
+var invalidSession = errors.New("协助状态异常，请结束后重新配对")
+
+func (s assistSession) call(ctx context.Context, op string, result json.RawMessage) (assistView, error) {
+	var v assistView
+	body, err := json.Marshal(map[string]any{"op": op, "key": s.Key, "task": s.Task, "job": s.Job, "result": result})
+	if err != nil {
+		return v, err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", assistURL, bytes.NewReader(body))
+	if err != nil {
+		return v, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	c := client("")
+	c.Timeout = 6 * time.Second
+	defer c.CloseIdleConnections()
+	resp, err := c.Do(req)
+	if err != nil {
+		return v, offline
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return v, offline
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1024)).Decode(&v) != nil {
+		return v, invalidSession
+	}
+	if v.State == "closed" {
+		return assistView{State: "closed"}, nil
+	}
+	if !jobPattern.MatchString(v.ID) || (s.ID != "" && s.ID != v.ID) || v.TTL < 1 || v.TTL > 1800 {
+		return v, invalidSession
+	}
+	switch v.State {
+	case "waiting":
+		if !codePattern.MatchString(v.Code) || v.Task != "" || v.Job != "" || v.TTL > 300 {
+			return v, invalidSession
+		}
+	case "pending", "running", "ready":
+		if v.Code != "" || !jobPattern.MatchString(v.Job) || (v.Task != "hardware" && v.Task != "logs" && v.Task != "report") {
+			return v, invalidSession
+		}
+	default:
+		return v, invalidSession
+	}
+	return v, nil
+}
+
+func assistWrite(path string, data any) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".new-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	err = json.NewEncoder(f).Encode(data)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+func assistRead(path, boot string) (assistSession, bool) {
+	var s assistSession
+	data, _, err := diagnosticRead(path, 2048)
+	ok := err == nil && json.Unmarshal(data, &s) == nil && digest.MatchString(s.Key) &&
+		boot != "" && s.Boot == boot && s.Until > time.Now().Unix()
+	return s, ok
+}
+
+func assistPrune(dir string) {
+	files, _ := filepath.Glob(filepath.Join(dir, "audit-*.json"))
+	sort.Sort(sort.Reverse(sort.StringSlice(files)))
+	var size int64
+	for _, p := range files {
+		fi, err := os.Lstat(p)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		size += fi.Size()
+		if size > 10<<20 || time.Since(fi.ModTime()) > 7*24*time.Hour {
+			os.Remove(p)
+		}
+	}
+}
+
+func assistCollect(root, version, task string) (json.RawMessage, error) {
+	var data diagnosticReport
+	switch task {
+	case "hardware", "report":
+		data = collectDiagnostics(root, version, task)
+		for _, p := range []string{"/lib/ld-linux-aarch64.so.1", "/lib64/ld-linux-aarch64.so.1", "/usr/lib/libEGL.so", "/usr/lib/libGLESv2.so", "/dev/input", "/sys/class/bluetooth", "/sys/module/bluetooth"} {
+			if _, err := os.Stat(p); err == nil {
+				data.add("runtime", p+" present")
+			} else {
+				data.add("runtime", p+" "+diagnosticError(err))
+			}
+		}
+		if task == "report" {
+			restoreDiagnosticSnapshots(data, root)
+		}
+	case "logs":
+		data = diagnosticReport{}
+		collectDiagnosticLogs(data, root)
+	default:
+		return nil, invalidSession
+	}
+	return diagnosticPayload(data)
+}
+
+// A single local, approved job can finish after the page closes. Never poll
+// here for another task. Revocation removes the ticket and cancels the upload.
+func assistOnce(root, version, job string) error {
+	dir := filepath.Join(root, "assist")
+	path := filepath.Join(dir, "ticket")
+	boot := probeText("/proc/sys/kernel/random/boot_id")
+	s, ok := assistRead(path, boot)
+	if !ok || s.State != "pending" || !jobPattern.MatchString(job) || s.Job != job {
+		return invalidSession
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
+	defer cancel()
+	go func() {
+		t := time.NewTicker(200 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				curr, valid := assistRead(path, boot)
+				if !valid || curr.Key != s.Key || curr.Job != job {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	start := time.Now()
+	audit := filepath.Join(dir, fmt.Sprintf("audit-%019d-%s.json", start.UnixNano(), job))
+	entry := map[string]any{"session": s.ID, "job": job, "task": s.Task, "actor": "owner", "approvedAt": start.UTC(), "status": "approved"}
+	if err := assistWrite(audit, entry); err != nil {
+		return err
+	}
+	assistPrune(dir)
+	v, err := s.call(ctx, "approve", nil)
+	if err != nil || v.State != "running" || v.Job != job || v.Task != s.Task {
+		return invalidSession
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	output, err := assistCollect(root, version, s.Task)
+	exit := 0
+	if err != nil {
+		exit = 1
+		output = json.RawMessage(`{"collection":["failed"]}`)
+	}
+	result, err := json.Marshal(map[string]any{"exit": exit, "ms": time.Since(start).Milliseconds(), "output": output})
+	if err != nil {
+		return err
+	}
+	entry["result"] = json.RawMessage(result)
+	entry["status"] = "local"
+	if err := assistWrite(audit, entry); err != nil {
+		return err
+	}
+	assistPrune(dir)
+	for i := 0; i < 6; i++ {
+		curr, valid := assistRead(path, boot)
+		if !valid || curr.Key != s.Key || curr.Job != job {
+			return invalidSession
+		}
+		reply, e := s.call(ctx, "finish", result)
+		if e == nil {
+			if reply.State != "ready" || reply.Job != job {
+				return invalidSession
+			}
+			entry["status"] = "delivered"
+			return assistWrite(audit, entry)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(i+1) * time.Second):
+		}
+	}
+	return offline
+}
+
+func assist(root, version, op string) error {
+	if _, err := managedRoot(root); err != nil {
+		return err
+	}
+	dir := filepath.Join(root, "assist")
+	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		return invalidSession
+	}
+	path := filepath.Join(dir, "ticket")
+	boot := probeText("/proc/sys/kernel/random/boot_id")
+	s, valid := assistRead(path, boot)
+	closed := assistView{State: "closed"}
+	emit := func(v assistView) error { return json.NewEncoder(os.Stdout).Encode(v) }
+	if op == "assist-local" {
+		output, err := assistCollect(root, version, "report")
+		if err != nil {
+			return err
+		}
+		name := fmt.Sprintf("audit-%019d-local.json", time.Now().UnixNano())
+		if err := assistWrite(filepath.Join(dir, name), json.RawMessage(output)); err != nil {
+			return err
+		}
+		assistPrune(dir)
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{"file": name})
+	}
+	if boot == "" && op != "assist-close" {
+		return invalidSession
+	}
+	if op == "assist-close" || !valid {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if valid {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_, _ = s.call(ctx, "close", nil)
+		}
+		if strings.HasPrefix(op, "assist-allow-") {
+			return invalidSession
+		}
+		if op != "assist-open" {
+			return emit(closed)
+		}
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_NB|syscall.LOCK_EX) != nil {
+		if !valid {
+			return errors.New("上一项诊断正在结束，请稍后重试")
+		}
+		s.State = "sending"
+		return emit(s.assistView)
+	}
+	if op != "assist-poll" {
+		assistPrune(dir)
+	}
+	switch {
+	case strings.HasPrefix(op, "assist-allow-"):
+		if op != "assist-allow-"+s.Job {
+			return invalidSession
+		}
+		if s.State != "pending" || !jobPattern.MatchString(s.Job) {
+			return invalidSession
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		cmd := exec.Command(exe, "assist-once", root, version, s.Job)
+		cmd.ExtraFiles = []*os.File{lock}
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		cmd.Process.Release()
+		s.State = "sending"
+		return emit(s.assistView)
+	case op == "assist-open" || op == "assist-poll":
+		action := "poll"
+		if !valid {
+			k := make([]byte, 32)
+			if _, err := rand.Read(k); err != nil {
+				return err
+			}
+			s = assistSession{Key: hex.EncodeToString(k), Boot: boot}
+			action = "open"
+		}
+		v, err := s.call(context.Background(), action, nil)
+		if err != nil {
+			return err
+		}
+		if v.State == "closed" {
+			os.Remove(path)
+			return emit(closed)
+		}
+		// Polling need not rewrite the private ticket if nothing changed.
+		if valid && v.State == s.State && v.Job == s.Job && v.Task == s.Task && v.State != "running" {
+			return emit(v)
+		}
+		s.assistView = v
+		s.Until = time.Now().Unix() + int64(v.TTL)
+		if err := assistWrite(path, s); err != nil {
+			return err
+		}
+		if v.State == "running" {
+			v.State = "failed"
+		}
+		return emit(v)
+	}
+	return invalidSession
+}

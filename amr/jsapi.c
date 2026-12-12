@@ -22,6 +22,7 @@ static int stopping;
 static int exit_code;
 static char log_path[PATH_MAX];
 static char status_path[PATH_MAX];
+static char details_path[PATH_MAX];
 
 static time_t monotonic_seconds(void)
 {
@@ -137,11 +138,28 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
     const char *mode = JS_ToCString(ctx, argv[2]);
     if (!mode)
         return JS_EXCEPTION;
+    char approved[40] = {0};
+    if (!strncmp(mode, "assist-allow-", 13) && strlen(mode) == 29 &&
+        strspn(mode + 13, "0123456789abcdef") == 16)
+        memcpy(approved, mode, 30);
     const char *operation = !strcmp(mode, "status") ? "status" :
                             !strcmp(mode, "check") ? "check" :
+                            !strcmp(mode, "welcome-on") ? "welcome-on" :
+                            !strcmp(mode, "welcome-off") ? "welcome-off" :
+                            !strcmp(mode, "welcome-seen") ? "welcome-seen" :
+                            !strcmp(mode, "assist-open") ? "assist-open" :
+                            !strcmp(mode, "assist-close") ? "assist-close" :
+                            approved[0] ? approved :
+                            !strcmp(mode, "assist-local") ? "assist-local" :
+                            !strcmp(mode, "assist-poll") ? "assist-poll" :
                             !strcmp(mode, "report") ? "report" :
                             !strcmp(mode, "install") ? "install" :
                             !strcmp(mode, "repair") ? "repair" :
+                            !strcmp(mode, "launcher") ? "launcher" :
+                            !strcmp(mode, "history") ? "history" :
+                            !strcmp(mode, "storage") ? "storage" :
+                            !strcmp(mode, "uninstall") ? "uninstall" :
+                            !strcmp(mode, "purge") ? "purge" :
                             !strcmp(mode, "desktop") ? "desktop" : NULL;
     JS_FreeCString(ctx, mode);
     if (!operation)
@@ -165,7 +183,8 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
         state_info.st_uid != geteuid())
         return JS_ThrowInternalError(ctx, "应用数据目录无法使用");
 
-    if (!append_path(status_path, state, "manager-status.json"))
+    if (!append_path(status_path, state, "manager-status.json") ||
+        !append_path(details_path, state, "manager-details.json"))
         return JS_ThrowInternalError(ctx, "Invalid framework status path");
     int channel[2];
     if (pipe2(channel, O_CLOEXEC | O_NONBLOCK) < 0)
@@ -235,7 +254,8 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
     worker = child;
     stopping = 0;
     deadline = !strcmp(operation, "desktop") ? 0 :
-               monotonic_seconds() + (!strcmp(operation, "status") ? 90 : 10800);
+               monotonic_seconds() + ((!strcmp(operation, "status") || !strcmp(operation, "storage")) ? 90 :
+                                      !strcmp(operation, "history") ? 30 : 10800);
     return JS_UNDEFINED;
 }
 
@@ -313,9 +333,15 @@ static JSValue display_config(JSContext *ctx, JSValueConst self, int argc, JSVal
     return read_result(ctx, "/etc/miniapp/resources/cfg.json");
 }
 
+static JSValue details_result(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    return read_result(ctx, details_path);
+}
+
 static const JSCFunctionListEntry exports[] = {
     JS_CFUNC_DEF("displayConfig", 0, display_config),
     JS_CFUNC_DEF("statusResult", 0, status_result),
+    JS_CFUNC_DEF("detailsResult", 0, details_result),
     JS_CFUNC_DEF("start", 3, start),
     JS_CFUNC_DEF("poll", 0, poll),
     JS_CFUNC_DEF("cancel", 0, cancel),

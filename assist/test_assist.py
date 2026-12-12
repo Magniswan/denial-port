@@ -1,0 +1,167 @@
+"""Run on Linux. Uses a temporary database, loopback and a host-only build."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+import assist
+
+
+class ServiceTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.db = self.root/"sessions.db"
+
+    def test_rules(self):
+        key = "a"*64
+        with assist.transaction(self.db, 100) as db:
+            reply = assist.device(db, dict(key=key, op="open"), 100)
+            self.assertRegex(reply["code"], "^[0-9]{4}$")
+            other = assist.device(db, dict(key="b"*64, op="open"), 100)
+            self.assertNotEqual(reply["code"], other["code"])
+            self.assertEqual(assist.device(db, dict(key="c"*64, op="poll"), 100)["state"], "closed")
+            with self.assertRaises(assist.Invalid):
+                assist.device(db, dict(key=key, op="pair"), 100)
+            with self.assertRaises(assist.Invalid):
+                assist.admin(db, "pair", reply["code"], "shell", 100)
+            pair = assist.admin(db, "pair", reply["code"], "hardware", 100)
+            self.assertIn("error", assist.admin(db, "pair", reply["code"], "hardware", 100))
+            session = assist.device(db, dict(key=key, op="poll"), 100)
+            request = dict(key=key, task="hardware", job=session["job"])
+            with self.assertRaises(assist.Invalid):
+                assist.device(db, dict(request, op="finish"), 100)
+            with self.assertRaises(assist.Invalid):
+                assist.device(db, dict(request, task="report", op="approve"), 100)
+            assist.device(db, dict(request, op="approve"), 100)
+            result = dict(exit=0, ms=20, output={"arch":["aarch64"]})
+            for _ in range(2):
+                assist.device(db, dict(request, op="finish", result=result), 100)
+            self.assertEqual(len(assist.admin(db, "history", pair["id"], "", 100)), 3)
+            for _ in range(5):
+                self.assertIn("error", assist.admin(db, "pair", reply["code"], "report", 100))
+            with self.assertRaises(assist.Invalid):
+                assist.admin(db, "pair", other["code"], "report", 100)
+        with assist.transaction(self.db, 400) as db:
+            self.assertIn("error", assist.admin(db, "pair", other["code"], "report", 400))
+        with assist.transaction(self.db, 1900) as db:
+            self.assertEqual(assist.device(db, dict(key=key, op="poll"), 1900)["state"], "closed")
+        with assist.transaction(self.db, 1900+90*86400) as db:
+            self.assertFalse(assist.admin(db, "history", pair["id"], "", 1900+90*86400))
+
+    def test_cancel_unpaired(self):
+        with assist.transaction(self.db, 100) as db:
+            key = "d"*64
+            assist.device(db, dict(key=key, op="open"), 100)
+            self.assertEqual(assist.device(db, dict(key=key, op="close"), 101)["state"], "closed")
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
+
+    def test_real_cli_and_device(self):
+        repo = Path(__file__).resolve().parents[1]
+        server = assist.Server(("127.0.0.1", 0), assist.Handler)
+        server.db = self.db
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        origin = "http://127.0.0.1:"+str(server.server_port)
+        device = self.root/"installed"
+        assets = self.root/"assets"
+        device.mkdir()
+        assets.mkdir()
+        (assets/"launcher-version").write_text("0.1.36")
+        (assets/"install-profile.conf").write_text(f"DENIAL_INSTALL_ROOT={device}\n")
+        (assets/"install-online.sh").write_text(f'#!/bin/sh\nexec /bin/bash "{repo}/amr/install-online.sh" "$@"\n')
+        (device/"latest.log").write_text("failed token=privateValue 192.0.2.1\nunrelated text\n")
+        src = self.root/"src"
+        src.mkdir()
+        for path in (repo/"amr/downloader").glob("*.go"):
+            if not path.name.endswith("_test.go"):
+                shutil.copyfile(path, src/path.name)
+        main = src/"main.go"
+        main.write_text(main.read_text().replace("https://cb.tesbin.top", origin))
+        subprocess.run([os.environ.get("GO", "go"), "build", "-o", assets/"denial-fetch", "."],
+                       check=True, cwd=src, env=dict(os.environ, GO111MODULE="off"))
+
+        def run(mode, success=True):
+            p = subprocess.run(["sh", repo/"amr/framework-launcher.sh", assets, device,
+                                "assist-"+mode, self.root/"legacy"], capture_output=True, timeout=15)
+            self.assertEqual(p.returncode == 0, success, p.stderr)
+            if success:
+                details = (device/"manager-details.json").read_text()
+                self.assertNotIn("Key", details)
+                return json.loads(details)
+
+        def cli(*args):
+            return json.loads(subprocess.check_output([sys.executable, assist.__file__,
+                                                       "--db", self.db, *args]))
+
+        self.assertEqual(run("poll")["state"], "closed")
+        local = run("local")
+        self.assertIn("arch", json.loads((device/"assist"/local["file"]).read_text()))
+        opened = run("open")
+        run("allow-"+"0"*16, False)
+        pair = cli("pair", opened["code"], "hardware")
+        sid = pair["id"]
+        for task in ("hardware", "report", "logs"):
+            if task != "hardware":
+                pair = cli("request", sid, task)
+            pending = run("poll")
+            self.assertEqual(pending["state"], "pending")
+            self.assertEqual(pair["verify"], pending["job"][:6])
+            self.assertEqual(cli("history", sid)[-1]["actor"], "owner")
+            run("allow-"+"0"*16, False)
+            self.assertEqual(run("allow-"+pending["job"])["state"], "sending")
+            # No launcher subprocess left. Check for completion via SSH CLI only.
+            for _ in range(60):
+                if cli("list")[0]["state"] == "ready":
+                    break
+                time.sleep(.15)
+            else:
+                self.fail(str(cli("history", sid))[:300])
+            self.assertEqual(run("poll")["state"], "ready")
+            result = cli("history", sid)[-1]["result"]
+            self.assertEqual(result["exit"], 0)
+            self.assertEqual("session" in result["output"], task != "hardware")
+            self.assertEqual("arch" in result["output"], task != "logs")
+            for private in ("privateValue", "192.0.2.1", "unrelated text"):
+                self.assertNotIn(private, json.dumps(result))
+            audit = device/"assist"
+            local = list(audit.glob("audit-*-"+pending["job"]+".json"))
+            self.assertEqual(json.loads(local[0].read_text())["result"], result)
+        cli("request", sid, "logs")
+        self.assertEqual(run("poll")["state"], "pending")
+        self.assertEqual(run("close")["state"], "closed")
+        self.assertFalse(cli("list"))
+        self.assertFalse((device/"assist/ticket").exists())
+        self.assertEqual(cli("history", sid)[-1]["action"], "close")
+        opened = run("open")
+        sid = cli("pair", opened["code"])["id"]
+        run("poll")
+        cli("close", sid)
+        self.assertEqual(run("poll")["state"], "closed")
+        # Simulate a reboot by changing only the stored boot identity.
+        run("open")
+        ticket = device/"assist/ticket"
+        record = json.loads(ticket.read_bytes())
+        record["Boot"] = "previous-boot"
+        ticket.write_text(json.dumps(record))
+        self.assertEqual(run("poll")["state"], "closed")
+        self.assertFalse(ticket.exists())
+        # Closing remains local and immediate even when the server is down.
+        run("open")
+        server.shutdown()
+        server.server_close()
+        run("poll", False)
+        self.assertEqual(run("close")["state"], "closed")
+        self.assertFalse(ticket.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

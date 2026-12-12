@@ -10,7 +10,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     for key in ("appid","version"):
         assert manifest[key] == package[key]
     assert z.read("assets/launcher-version").decode()==package["version"]
-    assert "assets/apply-launcher.sh" not in z.namelist()
+    assert z.read("assets/apply-launcher.sh") == (Path(__file__).resolve().parents[1] / "amr/apply-launcher.sh").read_bytes()
     assert all(not n.startswith("assets/launcher-icons/") for n in z.namelist())
     assert z.read("assets/install-denial.sh") == (Path(__file__).resolve().parents[1] / "amr/framework-launcher.sh").read_bytes()
     profiles = json.loads(z.read("assets/profiles.json"))
@@ -25,6 +25,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     for path, cert in manifest["cert"].items():
         data = z.read(path)
         assert len(data)==cert["size"] and hashlib.md5(data).hexdigest()==cert["md5"]
+    # Falcon CLI 1.0.32 copies its root icon separately from the certified
+    # runtime payloads (src/steps/manifest.js). No other payload may be omitted.
+    payloads = {i.filename for i in z.infolist() if not i.is_dir()} - {"manifest.json", manifest["icon"]}
+    assert payloads == set(manifest["cert"])
+    assert z.read(manifest["icon"]).startswith(b"\x89PNG\r\n\x1a\n")
     assert z.testzip() is None
     for name in ("assets/install-online.sh","assets/denial-fetch","assets/ca.pem","assets/install-profile.conf","libs/libjsapi_denial_port.so","app.js.bin"):
         assert z.getinfo(name).file_size > 0, name

@@ -7,9 +7,9 @@ export function displayLayout() {
     if (screen.width > 0 && screen.height > 0) {
       const aspect = screen.width / screen.height
       const compact = aspect < 1.55
-      const viewport = compact ? 360 : Math.max(750, Math.ceil(200 * aspect))
-      return { compact, viewport }
+      const viewport = compact ? Math.max(360, Math.ceil(380 * aspect)) : Math.max(750, Math.ceil(200 * aspect))
+      return { compact, viewport, height: Math.floor(viewport / aspect) }
     }
   } catch (error) { /* Older landscape firmwares can omit the optional geometry file. */ }
-  return { compact: false, viewport: 750 }
+  return { compact: false, viewport: 750, height: 200 }
 }

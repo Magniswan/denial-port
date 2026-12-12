@@ -5,11 +5,12 @@ import vm from 'node:vm'
 const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8')
 const source = read('../amr/src/pages/index/manager.js').replace(/^import [^\n]+\n/gm, '')
 const calls = [], timers = new Set()
-let code = -1, line = '', cancelled = 0, device = { state: 'missing' }
+let code = -1, line = '', cancelled = 0, device = { state: 'missing' }, details = {}
 const manager = vm.runInNewContext(source.replace('export default', 'const manager =') + '\nmanager', {
   start: (...args) => { calls.push(args); code = -1; line = '' },
   poll: () => code, log: () => line, cancel: () => { cancelled++ },
   statusResult: () => JSON.stringify(device), displayLayout: () => ({ compact: false }),
+  detailsResult: () => JSON.stringify(details), fallbackNotes: JSON.parse(read('../catalog/changelog.json')),
   setInterval: () => { const id = Symbol(); timers.add(id); return id }, clearInterval: id => timers.delete(id),
   $workspace: '/workspace', $dataDir: '/data'
 })
@@ -35,7 +36,7 @@ finish(page, 0, '诊断编号 0123456789abcdef')
 assert.equal(page.message, '诊断编号 0123456789abcdef')
 assert.equal(page.primaryMode, 'install')
 const before = calls.length
-for (const mode of ['apps', 'launcher', 'probe', 'remove', 'update']) page.run(mode)
+for (const mode of ['apps', 'probe', 'remove', 'update']) page.run(mode)
 assert.equal(calls.length, before)
 page.run(page.primaryMode)
 assert.deepEqual(calls.at(-1), ['/workspace', '/data', 'install'])
@@ -61,17 +62,146 @@ device = { state: 'repair' }
 page.run('status')
 finish(page)
 assert.equal(page.primaryMode, 'repair')
+page.show('history')
+assert.equal(calls.at(-1)[2], 'history')
+assert.ok(page.note.text)
+details = { changelog: [] }
+finish(page)
+assert.match(page.message, /内置/)
+details = { changelog: [{ component: 'framework', version: '0.2.0', title: 'Online', text: 'Release notes' }] }
+page.run('history')
+finish(page)
+assert.equal(page.note.version, '0.2.0')
+page.show('storage')
+details = { used: 1073741824, reclaimable: 900000000, retained: 173741824, available: 1000000000 }
+finish(page)
+assert.match(page.spaceSummary, /1.00 GiB/)
+page.show('uninstall')
+const awaiting = calls.length
+page.requestUninstall(true)
+assert.equal(calls.length, awaiting) // No destructive action while statistics are loading.
+finish(page)
+page.requestUninstall(false)
+assert.equal(page.view, 'confirm')
+assert.equal(calls.length, awaiting)
+page.back()
+assert.equal(page.view, 'uninstall')
+page.requestUninstall(false)
+page.confirmUninstall()
+assert.equal(calls.at(-1)[2], 'uninstall')
+finish(page, 0, 'Denial 已卸载，个人数据已保留')
+assert.equal(page.view, 'home')
+device = { state: 'missing', launcher: '0.1.35' }
+finish(page)
+assert.equal(page.primaryMode, 'install')
+assert.match(page.message, /已卸载/)
+page.show('uninstall')
+finish(page)
+page.requestUninstall(true)
+page.confirmUninstall()
+assert.equal(calls.at(-1)[2], 'purge')
+finish(page, 1, '个人数据使用了外部目录')
+assert.match(page.message, /外部/)
+page.show('more')
+page.run('launcher')
+line = 'DENIAL_TASK download launcher 0 1 0 100 50 100'
+page.update()
+assert.equal(page.percent, 50)
+finish(page, 0, '启动器已是最新版本')
+assert.equal(page.message, '启动器已是最新版本')
+// A manual action takes priority over the automatic check and runs after cancellation.
+page.run('check')
+page.show('storage')
+assert.equal(page.queued, 'storage')
+finish(page, 143)
+assert.equal(calls.at(-1)[2], 'storage')
+finish(page)
+const cancelledBeforeShortcut = cancelled
 device = { state: 'installed', version: '0.1.32' }
 const shortcut = mount(true)
 assert.equal(calls.at(-1)[2], 'status')
 finish(shortcut)
 assert.equal(calls.at(-1)[2], 'desktop')
 shortcut.suspend()
-assert.equal(cancelled, 1)
+assert.equal(cancelled, cancelledBeforeShortcut)
 shortcut.resume()
 assert.equal(timers.size, 1)
 shortcut.suspend(true)
-assert.equal(cancelled, 2)
+assert.equal(cancelled, cancelledBeforeShortcut + 1)
 assert.equal(timers.size, 0)
-assert.doesNotMatch(read('../amr/src/pages/index/index.vue'), /应用库|移除应用|设备与维护|更新启动器/)
-console.log('PASS: framework-only launcher, install, repair, progress, cancellation and desktop shortcut')
+assert.doesNotMatch(read('../amr/src/pages/index/index.vue'), /应用库|移除应用|设备与维护/)
+console.log('PASS: launcher actions, offline/online changelog, storage, uninstall confirmation, update progress, cancellation and desktop shortcut')
+
+// Unknown boards must be able to start and reject assistance without an install.
+device = { state: 'missing' }
+const support = mount()
+finish(support, 1, '无法识别设备型号')
+for (let round = 0; round < 2; round++) {
+  support.enterAssist()
+  assert.equal(calls.at(-1)[2], 'assist-poll')
+  details = { state: 'closed' }
+  finish(support)
+  assert.match(support.assistText, /隐私/)
+  support.run('assist-open')
+  details = { state: 'waiting', ttl: 300, code: '0081' }
+  finish(support)
+  assert.equal(support.assist.code, '0081')
+  assert.equal(timers.size, 1)
+  support.suspend()
+  assert.equal(timers.size, 0)
+  support.resume()
+  assert.equal(calls.at(-1)[2], 'assist-poll')
+  details = { state: 'pending', task: 'report', job: 'cafe2200000000af', ttl: 240 }
+  finish(support)
+  assert.match(support.assistText, /cafe22/)
+  if (round) {
+    support.allowAssist()
+    assert.equal(calls.at(-1)[2], 'assist-allow-cafe2200000000af')
+    details = { state: 'sending', ttl: 235 }
+    finish(support)
+    assert.match(support.assistTitle, /上传/)
+    support.run('assist-poll')
+    finish(support, 1, '连接超时')
+    assert.match(support.assistText, /连接超时/)
+    const count = calls.length
+    support.allowAssist()
+    assert.equal(calls.length, count)
+  }
+  support.endAssist()
+  assert.equal(calls.at(-1)[2], 'assist-close')
+  details = { state: 'closed' }
+  finish(support)
+  assert.equal(support.view, 'home')
+  assert.equal(timers.size, 0)
+}
+support.show('more')
+support.run('assist-local')
+finish(support)
+assert.match(support.message, /未上传/)
+const layoutSource = read('../amr/src/layout.js').replace(/^import [^\n]+\n/gm, '').replace('export function', 'function')
+for (const [width, height] of [[960,266], [266,960], [640,480], [800,200]]) {
+  const layout = vm.runInNewContext(layoutSource + '\ndisplayLayout()', {
+    displayConfig: () => JSON.stringify({ screen: { width, height } })
+  })
+  assert.ok(layout.height >= (layout.compact ? 379 : 199))
+}
+console.log('PASS: unknown board, two assistance sessions, lifecycle, rejection, job binding, offline report and layout geometry')
+
+device = { state: 'missing', welcome: 'due', startup: 'occupied' }
+const afterBoot = mount()
+finish(afterBoot)
+assert.equal(calls.at(-1)[2], 'welcome-seen')
+assert.match(afterBoot.startupHint, /占用/)
+finish(afterBoot)
+assert.equal(calls.at(-1)[2], 'assist-poll')
+details = {state:'closed'}
+finish(afterBoot)
+assert.equal(afterBoot.view, 'assist')
+assert.equal(afterBoot.assistActive, false)
+afterBoot.endAssist()
+afterBoot.show('welcome')
+afterBoot.run('welcome-off')
+finish(afterBoot)
+assert.equal(afterBoot.welcome, 'off')
+assert.equal(timers.size, 0)
+console.log('PASS: first launch after reboot stops at warning without opening a session')

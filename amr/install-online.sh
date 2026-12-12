@@ -3,7 +3,7 @@ set -eu
 set -o pipefail
 umask 077
 assets=$1 root=$2 mode=$3 legacy=$4 selection=${5:-}
-case "$mode" in apps|install|repair|update|remove|status|desktop|probe|report|check) ;; *) exit 2 ;; esac
+case "$mode" in apps|install|repair|update|remove|status|desktop|probe|report|check|launcher|history|storage|uninstall|purge|welcome-on|welcome-off|welcome-seen|assist-open|assist-close|assist-local|assist-allow-????????????????|assist-poll) ;; *) exit 2 ;; esac
 test "$root" = "$(sed -n 's/^DENIAL_INSTALL_ROOT=//p' "$assets/install-profile.conf")"
 test "$(cd "$root" && pwd -P)" = "$root"
 for dir in releases packages downloads; do
@@ -60,17 +60,59 @@ work=$(mktemp -d "$root/releases/.online.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
+case "$mode" in
+    welcome-on|welcome-off|welcome-seen)
+        "$helper" "$mode" "$root"
+        exit 0 ;;
+    assist-*)
+        "$helper" "$mode" "$root" "$(cat "$assets/launcher-version")" >"$work/details.json"
+        mv "$work/details.json" "$root/manager-details.json"
+        exit 0 ;;
+esac
 if [ "$mode" = report ]; then
     "$helper" report "$root" "$(cat "$assets/launcher-version")"
     exit 0
 fi
+if [ "$mode" = storage ]; then
+    "$helper" storage "$root" >"$work/details.json"
+    mv "$work/details.json" "$root/manager-details.json"
+    exit 0
+fi
+if [ "$mode" = uninstall ] || [ "$mode" = purge ]; then
+    if [ -d "$root/assist" ]; then
+        "$helper" assist-close "$root" "$(cat "$assets/launcher-version")" >/dev/null
+        test ! -L "$root/assist/lock"
+        exec 7>"$root/assist/lock"
+        flock -w 10 7 || { echo '协助任务尚未退出，请稍后重试'; exit 75; }
+    fi
+    "$helper" "$mode" "$root"
+    exit 0
+fi
+if [ "$mode" = launcher ]; then
+    "$helper" resolve "$work/catalog.json" "${current:-$work}/catalog.json"
+    test ! -L "$root/launcher-updates"
+    mkdir -p "$root/launcher-updates"
+    filename=$("$helper" launcher "$work/catalog.json" "$(cat "$assets/launcher-version")" "$root/launcher-updates" "$(cat "$assets/launcher-abi")")
+    if [ "$filename" = current ]; then echo '启动器已是最新版本'; exit 0; fi
+    "$helper" apply-launcher "$root" "$assets/apply-launcher.sh" "$filename"
+    exit 0
+fi
+if [ "$mode" = history ]; then
+    if "$helper" resolve "$work/catalog.json" "${current:-$work}/catalog.json"; then
+        cp "$work/catalog.json" "$root/manager-catalog.json"
+    fi
+    "$helper" history "$root/manager-catalog.json" >"$work/details.json"
+    mv "$work/details.json" "$root/manager-details.json"
+    exit 0
+fi
 if [ "$mode" = check ]; then
     "$helper" resolve "$work/catalog.json" "${current:-$work}/catalog.json"
+    cp "$work/catalog.json" "$root/manager-catalog.json"
     "$helper" check "$work/catalog.json" "$current" "$(cat "$assets/launcher-version")" "$(cat "$assets/launcher-abi")"
     exit 0
 fi
 if [ "$mode" = status ]; then
-    "$helper" status "$assets/profiles.json" "$current" "$(cat "$assets/launcher-version")" >"$work/status.json"
+    "$helper" status "$assets/profiles.json" "$current" "$(cat "$assets/launcher-version")" "$root" >"$work/status.json"
     mv "$work/status.json" "$root/manager-status.json"
     exit 0
 fi

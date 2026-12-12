@@ -26,6 +26,7 @@ $cliVersion = (Get-Content -LiteralPath "$cliRoot/package.json" -Raw -Encoding U
 if ($cliVersion -ne $package.devDependencies.'aiot-vue-cli') { throw 'Unexpected Falcon CLI version' }
 [void](New-Item -ItemType Directory -Path $stage,"$stage/assets","$stage/libs",$dist -Force)
 Copy-Item -LiteralPath "$project/src" -Destination $stage -Recurse -Force
+Copy-Item -LiteralPath "$root/catalog/changelog.json" -Destination "$stage/src/changelog.json" -Force
 Copy-Item -LiteralPath "$project/package.json" -Destination $stage -Force
 [IO.File]::WriteAllText("$stage/assets/install-profile.conf", "DENIAL_INSTALL_ROOT=$($abi.installRoot)`n", [Text.Encoding]::ASCII)
 & python "$root/catalog/profile_catalog.py" $LauncherAbi "$stage/assets/profiles.json" --framework-only
@@ -33,6 +34,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Invalid device catalog' }
 [IO.File]::WriteAllText("$stage/assets/launcher-abi", $LauncherAbi, [Text.Encoding]::ASCII)
 Copy-Item -LiteralPath "$project/framework-launcher.sh" -Destination "$stage/assets/install-denial.sh" -Force
 Copy-Item -LiteralPath "$project/install-online.sh" -Destination "$stage/assets" -Force
+Copy-Item -LiteralPath "$project/apply-launcher.sh" -Destination "$stage/assets" -Force
 [IO.File]::WriteAllText("$stage/assets/launcher-version", $package.version, [Text.Encoding]::ASCII)
 Add-Type -AssemblyName System.Drawing
 $icon = [Drawing.Image]::FromFile((Join-Path $root '../denial/assets/branding/denial-discord-icon.png'))

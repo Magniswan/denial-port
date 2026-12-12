@@ -1,16 +1,88 @@
 <template>
   <div :class="compact ? 'page portrait' : 'page'">
+    <div v-if="view === 'home'" class="home">
     <div class="content">
-      <text class="title">Denial 桌面</text>
+      <div class="brand">
+        <div class="accent"></div>
+        <text class="title">Denial 桌面</text>
+        <text v-if="launcherVersion" class="version">v{{ launcherVersion }}</text>
+      </div>
       <text v-if="summary" class="summary">{{ summary }}</text>
       <text v-if="message" class="message">{{ message }}{{ percent === null ? '' : ' · ' + percent + '%' }}</text>
       <div v-if="busy && percent !== null" class="track"><div class="fill" :style="{ width: percent + '%' }"></div></div>
     </div>
     <div :class="compact ? 'actions column' : 'actions'">
       <div v-if="!busy || operation === 'check'" class="button primary" @click="run(primaryMode)"><text class="primary-text">{{ primaryLabel }}</text></div>
-      <div v-if="(!busy || operation === 'check') && installed" class="button secondary" @click="run('repair')"><text class="secondary-text">修复框架</text></div>
-      <div v-if="!busy || operation === 'check'" class="button secondary" @click="run('report')"><text class="secondary-text">上报设备诊断</text></div>
+      <div v-if="available" class="button support" @click="enterAssist"><text class="secondary-text">{{ assistActive ? '协助中' : '远程协助' }}</text></div>
+      <div v-if="!busy || operation === 'check'" class="button secondary" @click="run('report')"><text class="secondary-text">上报诊断</text></div>
+      <div v-if="available" class="button secondary" @click="show('more')"><text class="secondary-text">更多</text></div>
       <div v-if="busy && transfer" class="button secondary" @click="stop"><text class="secondary-text">{{ stopping ? '正在停止' : '停止' }}</text></div>
+    </div>
+    </div>
+    <div v-else-if="view === 'assist'" class="details">
+      <div class="brand">
+        <div :class="assist.state === 'closed' || assistError ? 'warning' : 'accent'"></div>
+        <text class="detail-title">{{ assistTitle }}</text>
+        <text v-if="assist.state === 'waiting' && !assistError && seconds > 0" class="digits">{{ assist.code }}</text>
+      </div>
+      <text class="explain">{{ assistText }}</text>
+      <div :class="compact ? 'actions column' : 'actions'">
+        <div v-if="!ending" class="button secondary" @click="endAssist"><text class="secondary-text">{{ assist.state === 'closed' ? '返回' : assist.state === 'pending' ? '拒绝并断开' : '结束协助' }}</text></div>
+        <div v-if="!busy && assistError" class="button primary" @click="run('assist-poll')"><text class="primary-text">重试</text></div>
+        <div v-if="!busy && !assistError && assist.state === 'closed'" class="button primary" @click="run('assist-open')"><text class="primary-text">知情并生成配对码</text></div>
+        <div v-if="!busy && !assistError && assist.state === 'pending' && seconds > 0" class="button primary" @click="allowAssist"><text class="primary-text">允许本次读取</text></div>
+      </div>
+    </div>
+    <div v-else class="details">
+      <text class="detail-title">{{ heading }}</text>
+      <scroller scroll-direction="vertical" :style="{ width: detailWidth + 'px', height: detailHeight + 'px' }">
+        <div v-if="view === 'more'">
+          <text class="summary">启动器 {{ launcherVersion }}{{ version ? ' · 框架 ' + version : '' }}</text>
+          <div :class="compact ? 'actions column' : 'actions'">
+            <div v-if="available" class="button secondary" @click="run('launcher')"><text class="secondary-text">更新启动器</text></div>
+            <div v-if="available" class="button secondary" @click="show('history')"><text class="secondary-text">更新日志</text></div>
+            <div v-if="available" class="button secondary" @click="show('storage')"><text class="secondary-text">空间占用</text></div>
+            <div v-if="available" class="button secondary" @click="show('uninstall')"><text class="secondary-text">卸载 Denial</text></div>
+          </div>
+          <div :class="compact ? 'actions column' : 'actions'">
+            <div v-if="available" class="button support" @click="run('assist-local')"><text class="secondary-text">生成本机适配报告</text></div>
+            <div v-if="available" class="button secondary" @click="show('welcome')"><text class="secondary-text">启动偏好</text></div>
+            <div v-if="available && installed" class="button secondary" @click="repair"><text class="secondary-text">修复框架</text></div>
+          </div>
+        </div>
+        <div v-if="view === 'welcome'">
+          <text class="body">重启后首次打开启动器时显示协助确认页。仍需手动配对并逐项授权。</text>
+          <text class="hint">{{ startupHint }}</text>
+        </div>
+        <div v-if="view === 'history' && note">
+          <text class="summary">{{ note.component === 'launcher' ? '启动器' : '框架' }} {{ note.version }} · {{ noteIndex + 1 }}/{{ notes.length }}</text>
+          <text class="note-title">{{ note.title }}</text>
+          <text class="body">{{ note.text }}</text>
+        </div>
+        <div v-if="view === 'storage' || view === 'uninstall'">
+          <text v-if="space" class="body">{{ spaceSummary }}</text>
+          <text v-if="space" class="body">保留内容约 {{ size(space.retained) }} · 磁盘可用 {{ size(space.available) }}</text>
+          <text class="hint">统计 Denial 安装目录，包含旧版本及缓存，硬链接只计一次。外部个人目录不计入。</text>
+          <text v-if="view === 'uninstall'" class="body">卸载桌面、应用和安装缓存。默认保留个人数据；启动器仍可用于重新安装。</text>
+        </div>
+        <div v-if="view === 'confirm'">
+          <text class="body">{{ clearData ? '将卸载 Denial，并永久删除安装目录内的个人文件、账号和设置。' : '将卸载 Denial 桌面及应用，保留个人文件、账号和设置。' }}</text>
+          <text class="hint">{{ clearData ? '清除后无法恢复，请确认已有备份。外部目录不会清除。' : spaceSummary }}</text>
+        </div>
+        <text v-if="message" class="body">{{ message }}{{ percent === null ? '' : ' · ' + percent + '%' }}</text>
+      </scroller>
+      <div :class="compact ? 'actions column' : 'actions'">
+        <div v-if="available || operation === 'history' || operation === 'storage'" class="button secondary" @click="back"><text class="secondary-text">{{ view === 'confirm' ? '取消' : '返回' }}</text></div>
+        <div v-if="view === 'welcome' && !busy && welcome !== 'unavailable'" class="button primary" @click="run(welcome === 'off' ? 'welcome-on' : 'welcome-off')"><text class="primary-text">{{ welcome === 'off' ? '开启首次提示' : '关闭首次提示' }}</text></div>
+        <div v-if="view === 'history' && noteIndex > 0" class="button secondary" @click="noteIndex--"><text class="secondary-text">上一条</text></div>
+        <div v-if="view === 'history' && noteIndex + 1 < notes.length" class="button secondary" @click="noteIndex++"><text class="secondary-text">下一条</text></div>
+        <div v-if="view === 'history' && !busy" class="button secondary" @click="run('history')"><text class="secondary-text">刷新</text></div>
+        <div v-if="view === 'storage' && !busy" class="button secondary" @click="run('storage')"><text class="secondary-text">重新统计</text></div>
+        <div v-if="view === 'uninstall' && space && !busy" class="button secondary" @click="requestUninstall(false)"><text class="secondary-text">保留数据卸载</text></div>
+        <div v-if="view === 'uninstall' && space && !busy" class="button danger" @click="requestUninstall(true)"><text class="secondary-text">清除数据并卸载</text></div>
+        <div v-if="view === 'confirm' && !busy" class="button danger" @click="confirmUninstall"><text class="secondary-text">确认卸载</text></div>
+        <div v-if="busy && transfer" class="button secondary" @click="stop"><text class="secondary-text">{{ stopping ? '正在停止' : '停止' }}</text></div>
+      </div>
     </div>
   </div>
 </template>
@@ -23,7 +95,15 @@ export default manager
 <style scoped>
 .page { flex: 1; justify-content: center; padding: 16px 28px; background-color: #142522; }
 .portrait { padding: 20px; }
+.home { justify-content: center; }
 .content { margin-bottom: 10px; }
+.brand { flex-direction: row; align-items: center; }
+.accent { width: 5px; height: 22px; margin-right: 10px; border-radius: 3px; background-color: #8ce7c1; }
+.warning { width: 5px; height: 22px; margin-right: 10px; border-radius: 3px; background-color: #ffbf83; }
+.version { margin-left: 12px; font-size: 14px; color: #abc8bc; }
+.digits { margin-left: 22px; font-size: 32px; color: #aff3d4; }
+.explain { color: #dcebe6; font-size: 16px; margin-top: 6px; margin-bottom: 10px; lines: 5; }
+.support { background-color: #225d53; }
 .title { color: #f2faf6; font-size: 28px; lines: 1; }
 .summary { margin-top: 3px; color: #b4cdc4; font-size: 16px; lines: 1; }
 .message { margin-top: 5px; color: #e5f1ec; font-size: 15px; lines: 2; text-overflow: ellipsis; }
@@ -34,6 +114,11 @@ export default manager
 .primary-text { color: #102f24; font-size: 18px; }
 .secondary { background-color: #30463e; }
 .secondary-text { color: #edf7f0; font-size: 17px; }
+.danger { background-color: #77413e; }
+.detail-title { color: #f2faf6; font-size: 22px; lines: 1; margin-bottom: 4px; }
+.note-title { color: #edf7f0; font-size: 17px; margin-top: 4px; }
+.body { color: #e5f1ec; font-size: 16px; margin-top: 5px; lines: 24; }
+.hint { color: #b4cdc4; font-size: 14px; margin-top: 5px; lines: 12; }
 .track { height: 4px; margin-top: 7px; background-color: #354a41; }
 .fill { height: 4px; background-color: #b1e8ce; }
 </style>

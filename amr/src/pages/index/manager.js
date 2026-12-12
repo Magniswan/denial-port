@@ -1,17 +1,47 @@
-import { start, poll, cancel, log, statusResult } from 'denial_port'
+import { start, poll, cancel, log, statusResult, detailsResult } from 'denial_port'
 import { displayLayout } from '../../layout.js'
+import fallbackNotes from '../../changelog.json'
 
-const actions = { status: '读取框架状态', install: '正在安装框架', repair: '正在修复框架', desktop: '正在进入桌面',
-  check: '正在检查更新', report: '正在上报诊断' }
+const tasks = { hardware: '硬件与驱动信息', logs: '近期错误摘要', report: '适配报告（硬件及近期错误摘要）' }
+const actions = {
+  'welcome-on': '正在保存', 'welcome-off': '正在关闭', 'welcome-seen': '正在打开协助说明',
+  'assist-local': '正在生成本机报告', 'assist-poll': '正在读取协助状态', 'assist-open': '正在申请配对码',
+  'assist-allow': '正在提交授权', 'assist-close': '正在结束协助', status: '读取框架状态', install: '正在安装框架', repair: '正在修复框架', desktop: '正在进入桌面',
+  check: '正在检查更新', report: '正在上报诊断', launcher: '正在更新启动器',
+  history: '正在读取在线更新日志', storage: '正在统计空间占用', uninstall: '正在卸载 Denial', purge: '正在卸载并清除数据' }
 const stages = { check: '检查组件', connect: '连接服务器', resume: '继续下载', download: '下载组件',
   verify: '校验文件', install: '安装组件', ready: '组件就绪', configure: '配置桌面' }
 
 export default {
   data() {
-    return { compact: displayLayout().compact, state: '', version: '', message: '',
+    const layout = displayLayout()
+    return { compact: layout.compact, welcome: 'off', startup: 'unknown', assist: { state: 'closed' }, assistActive: false, assistTimer: null, hidden: false,
+      assistError: '', seconds: 0, refreshIn: 0, ending: false, state: '', version: '', launcherVersion: '', message: '',
+      detailWidth: (layout.viewport || 750) - 56, detailHeight: Math.max(70, (layout.height || 200) - (layout.compact ? 260 : 112)),
+      view: 'home', notes: fallbackNotes, noteIndex: 0, space: null, clearData: false, notice: '',
       operation: '', busy: false, stopping: false, openOnReady: false, checked: false, queued: '', percent: null, timer: null }
   },
   computed: {
+    startupHint() {
+      if (this.startup === 'occupied') return '固件开机入口已被占用，保留已有设置。'
+      if (this.startup === 'recognized') return '已识别 Orange V10 固件，保留系统启动设置。'
+      return '当前固件的系统自启能力未验证。'
+    },
+    assistTitle() {
+      if (this.ending) return '正在结束协助'
+      if (this.assistError) return '连接中断'
+      return { closed: '开启远程协助？', waiting: '等待管理员配对', pending: '管理员申请读取', sending: '已授权 · 正在上传', ready: '已提交 · 等待新请求', failed: '上传未确认' }[this.assist.state]
+    },
+    assistText() {
+      if (this.assistError) return this.assistError
+      const a = this.assist
+      if (a.state === 'waiting') return '只将配对码告诉可信的管理员 · 剩余 ' + this.seconds + ' 秒'
+      if (a.state === 'pending') return tasks[a.task] + ' · 请与对方核对 ' + a.job.slice(0, 6)
+      if (a.state === 'sending') return '退出启动器后仍会完成本次任务。结束协助可撤销后续上传。'
+      if (a.state === 'ready') return '本次配对剩余 ' + Math.ceil(this.seconds / 60) + ' 分钟。新的请求仍需确认。'
+      if (a.state === 'failed') return '网络异常或任务中断，请结束后重新配对。'
+      return '设备信息与错误摘要可能含隐私。确认后后台上传。笔上再次使用时清理超 7 天记录，服务器保留 90 天。'
+    },
     installed() { return this.state === 'installed' || this.state === 'legacy' },
     primaryMode() { return this.installed ? 'desktop' : this.state === 'repair' ? 'repair' : this.state === 'missing' ? 'install' : 'status' },
     primaryLabel() { return { desktop: '进入桌面', repair: '修复框架', install: '安装框架', status: '重新读取' }[this.primaryMode] },
@@ -19,7 +49,14 @@ export default {
       if (this.installed) return this.version ? '已安装 · ' + this.version : '框架已安装'
       return { repair: '框架需要修复', missing: '框架尚未安装' }[this.state] || ''
     },
-    transfer() { return this.operation === 'install' || this.operation === 'repair' }
+    transfer() { return this.operation === 'install' || this.operation === 'repair' || this.operation === 'launcher' },
+    available() { return !this.busy || this.operation === 'check' },
+    note() { return this.notes[this.noteIndex] || null },
+    heading() { return { welcome: '启动偏好', more: '更多', history: '更新日志', storage: '空间占用', uninstall: '卸载 Denial', confirm: '确认卸载' }[this.view] || 'Denial 桌面' },
+    spaceSummary() {
+      if (!this.space) return ''
+      return '已占用 ' + this.size(this.space.used) + ' · 保留数据卸载可释放约 ' + this.size(this.space.reclaimable)
+    }
   },
   mounted() {
     this.openOnReady = Boolean(this.denialShortcut)
@@ -27,6 +64,98 @@ export default {
   },
   beforeDestroy() { this.suspend(true) },
   methods: {
+    repair() {
+      this.view = 'home'
+      this.run('repair')
+    },
+    enterAssist() {
+      if (!this.available) return
+      this.view = 'assist'
+      this.assistError = ''
+      this.message = ''
+      this.run('assist-poll')
+    },
+    allowAssist() {
+      if (this.view !== 'assist' || this.busy || this.ending || this.assistError ||
+          this.assist.state !== 'pending' || this.seconds <= 0 || !tasks[this.assist.task]) return
+      this.run('assist-allow')
+    },
+    endAssist() {
+      if (this.view !== 'assist' || this.ending) return
+      if (!this.busy && this.assist.state === 'closed' && !this.assistError) {
+        this.view = 'home'
+        this.message = ''
+        return
+      }
+      this.ending = true
+      this.stopAssistTimer()
+      if (this.busy) {
+        this.queued = 'assist-close'
+        if (this.operation !== 'assist-allow') this.stop()
+      } else this.run('assist-close')
+    },
+    stopAssistTimer() {
+      clearInterval(this.assistTimer)
+      this.assistTimer = null
+    },
+    watchAssist() {
+      this.stopAssistTimer()
+      if (this.hidden || this.view !== 'assist' || this.assist.state === 'closed' || this.ending) return
+      this.refreshIn = this.assist.state === 'sending' ? 2 : this.assist.state === 'pending' ? 15 : 5
+      this.assistTimer = setInterval(() => {
+        this.seconds = Math.max(0, this.seconds - 1)
+        if (this.busy) return
+        if (!this.seconds && this.assist.state !== 'sending') { this.endAssist(); return }
+        if (--this.refreshIn <= 0 && this.assist.state !== 'failed') {
+          this.refreshIn = 5
+          this.run('assist-poll')
+        }
+      }, 1000)
+    },
+    finishAssist(code, line) {
+      this.ending = false
+      this.message = ''
+      this.assistError = ''
+      try {
+        if (code) throw new Error(line || '请检查网络后重试')
+        const state = JSON.parse(detailsResult())
+        if (state.state === 'pending' && (!tasks[state.task] || !/^[0-9a-f]{16}$/.test(state.job))) throw new Error('无效的协助请求')
+        this.assist = state
+        this.assistActive = state.state !== 'closed'
+        this.seconds = state.ttl || 0
+        if (this.operation === 'assist-close') {
+          this.view = 'home'
+          this.message = '远程协助已关闭'
+        }
+      } catch (error) { this.assistError = String(error.message || error) }
+      this.watchAssist()
+    },
+    size(bytes) {
+      const value = Math.max(0, Number(bytes) || 0)
+      return value >= 1073741824 ? (value / 1073741824).toFixed(2) + ' GiB' : (value / 1048576).toFixed(1) + ' MiB'
+    },
+    show(view) {
+      if (!this.available) return
+      this.view = view
+      this.notice = ''
+      if (view === 'welcome') this.message = ''
+      if (view === 'history') { this.noteIndex = 0; this.run('history') }
+      if (view === 'storage' || view === 'uninstall') { this.space = null; this.run('storage') }
+    },
+    back() {
+      if (this.busy && !['check', 'history', 'storage'].includes(this.operation)) return
+      if (this.busy && this.operation !== 'check') this.stop()
+      this.view = this.view === 'more' ? 'home' : this.view === 'confirm' ? 'uninstall' : 'more'
+    },
+    requestUninstall(clearData) {
+      if (this.busy || !this.space) return
+      this.clearData = clearData
+      this.view = 'confirm'
+    },
+    confirmUninstall() {
+      if (this.view !== 'confirm' || this.busy) return
+      this.run(this.clearData ? 'purge' : 'uninstall')
+    },
     run(mode) {
       if (this.busy && this.operation === 'check' && mode !== 'check' && actions[mode]) {
         this.queued = mode
@@ -37,12 +166,16 @@ export default {
       this.operation = mode
       this.stopping = false
       this.percent = null
-      this.message = actions[mode]
+      if (!mode.startsWith('assist-') || mode === 'assist-local') this.message = actions[mode]
       try {
-        start(this.denialWorkspace || globalThis.$workspace, this.denialDataDir || globalThis.$dataDir || $falcon.$dataDir, mode)
+        const action = mode === 'assist-allow' ? mode + '-' + this.assist.job : mode
+        start(this.denialWorkspace || globalThis.$workspace, this.denialDataDir || globalThis.$dataDir || $falcon.$dataDir, action)
         this.busy = true
         this.watchWorker()
-      } catch (error) { this.message = String(error.message || error) }
+      } catch (error) {
+        if (mode.startsWith('assist-') && mode !== 'assist-local') this.finishAssist(1, String(error.message || error))
+        else this.message = String(error.message || error)
+      }
     },
     watchWorker() {
       if (this.timer === null && this.busy) this.timer = setInterval(() => this.update(), 250)
@@ -70,25 +203,63 @@ export default {
         this.run(next)
         return
       }
+      if (this.operation.startsWith('welcome-')) {
+        if (code) { this.message = line || '启动偏好保存失败'; return }
+        this.welcome = this.operation === 'welcome-off' ? 'off' : 'on'
+        if (this.operation === 'welcome-seen') this.enterAssist()
+        else this.message = this.welcome === 'on' ? '已开启，下次重启后生效' : '已关闭'
+        return
+      }
+      if (this.operation === 'assist-local') {
+        this.message = code ? line || '生成失败，请重试' : '已保存到 Denial 的 assist 目录，仅在本机保留，未上传'
+        return
+      }
+      if (this.operation.startsWith('assist-')) { this.finishAssist(code, line); return }
       if (code !== 0) {
         this.message = this.stopping ? '已停止，可以重试' : code === 75 ? '有另一项任务正在进行' :
           /^DENIAL_SESSION_RESTORED\b/.test(line) ? '系统桌面已恢复，可上报诊断排查退出原因' : line || '操作失败（' + code + '）'
+        if (this.operation === 'history' && !this.stopping) this.message = '在线日志暂不可用，可查看内置记录'
         return
       }
       if (this.operation === 'report' || this.operation === 'check') {
         this.message = line
         return
       }
+      if (this.operation === 'history' || this.operation === 'storage') {
+        try {
+          const details = JSON.parse(detailsResult())
+          if (this.operation === 'history') {
+            const entries = Array.isArray(details.changelog) ? details.changelog : []
+            this.notes = entries.length ? entries : fallbackNotes
+            this.noteIndex = Math.min(this.noteIndex, this.notes.length - 1)
+            this.message = entries.length ? '已读取最近同步的版本记录' : '内置版本记录 · 联网后可刷新'
+          } else { this.space = details; this.message = '' }
+        } catch (_) { this.message = '读取失败，请重试' }
+        return
+      }
+      if (this.operation === 'launcher') { this.message = line; return }
+      if (this.operation === 'uninstall' || this.operation === 'purge') {
+        this.notice = line
+        this.view = 'home'
+        this.run('status')
+        return
+      }
       if (this.operation === 'status') {
         try {
           const device = JSON.parse(statusResult())
           this.state = device.state
+          this.welcome = device.welcome || 'off'
+          this.startup = device.startup || 'unknown'
           this.version = device.version || ''
-          this.message = ''
+          this.assistActive = device.assist === 'active'
+          this.launcherVersion = device.launcher || ''
+          this.message = this.notice || device.launcherFailure || ''
           const open = this.openOnReady && this.installed
           this.openOnReady = false
-          if (open) this.run('desktop')
-          else if (!this.checked) {
+          if (this.assistActive && !open) this.enterAssist()
+          else if (open) this.run('desktop')
+          else if (this.welcome === 'due') this.run('welcome-seen')
+          else if (!this.checked && !device.launcherFailure) {
             this.checked = true
             this.run('check')
           }
@@ -104,11 +275,23 @@ export default {
       cancel()
     },
     suspend(unload) {
+      this.hidden = true
+      this.stopAssistTimer()
+      if (this.queued === 'assist-close') return
+      if (this.operation === 'assist-close' || this.operation === 'assist-allow') {
+        clearInterval(this.timer)
+        this.timer = null
+        return
+      }
       this.queued = ''
       clearInterval(this.timer)
       this.timer = null
       if (unload || this.operation !== 'desktop') this.stop()
     },
-    resume() { this.watchWorker() }
+    resume() {
+      this.hidden = false
+      if (this.view === 'assist' && !this.busy) this.run('assist-poll')
+      this.watchWorker()
+    }
   }
 }

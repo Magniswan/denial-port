@@ -233,7 +233,9 @@ func collectDiagnostics(root, version, phase string) diagnosticReport {
 		data.add("compatible", value)
 	}
 	data.add("model", probeText("/proc/device-tree/model"))
-	collectDiagnosticLogs(data, root)
+	if phase != "hardware" {
+		collectDiagnosticLogs(data, root)
+	}
 	if _, r, err := readRelease(filepath.Join(root, "current/catalog.json")); err == nil {
 		data["framework"] = []string{r.Version}
 	}
