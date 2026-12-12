@@ -80,7 +80,13 @@ if [ "$mode" = uninstall ] || [ "$mode" = purge ]; then
         "$helper" assist-close "$root" "$(cat "$assets/launcher-version")" >/dev/null
         test ! -L "$root/assist/lock"
         exec 7>"$root/assist/lock"
-        flock -w 10 7 || { echo '协助任务尚未退出，请稍后重试'; exit 75; }
+        # BusyBox flock on Orange has no timeout option.
+        remaining=10
+        until flock -n 7; do
+            [ "$remaining" -gt 0 ] || { echo '协助任务尚未退出，请稍后重试'; exit 75; }
+            sleep 1
+            remaining=$((remaining - 1))
+        done
     fi
     "$helper" "$mode" "$root"
     exit 0

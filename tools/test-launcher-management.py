@@ -23,6 +23,10 @@ with tempfile.TemporaryDirectory(prefix="denial-launcher-test-") as temporary:
     uname = base / "uname"
     uname.write_text('#!/bin/sh\ncase "$1" in -m) echo aarch64;; -r) echo 5.10.160;; esac\n')
     uname.chmod(0o700)
+    # Match the Orange BusyBox option set even when the host has util-linux.
+    flock = base / "flock"
+    flock.write_text('#!/bin/sh\ncase "$1" in -w*) exit 1;; esac\nexec ' + shutil.which("flock") + ' "$@"\n')
+    flock.chmod(0o700)
     sources = []
     for name in ("main.go", "diagnostics.go", "management.go", "assist.go"):
         path = base / name
@@ -93,6 +97,37 @@ else:
     assert json.loads((device / "manager-details.json").read_bytes())["changelog"] == []
     assert "最新" in run("launcher").stdout
     run("launcher", success=False, offline=True)
+    updates = device / "launcher-updates"
+    assert updates.is_dir()
+    amr = updates / "8001779591038452.0_1_40.amr"
+    amr.write_bytes(b"fixture")
+    cli = base / "miniapp_cli"
+    cli.write_text("""#!/bin/sh
+case "$1" in
+    install) echo '{"ret":0}' ;;
+    start) echo "$2 $3" ;;
+esac
+""")
+    cli.chmod(0o700)
+    # Speed up timeout tests without changing lock acquisition or retry counts.
+    (base / "sleep").write_text("#!/bin/sh\nexit 0\n")
+    (base / "sleep").chmod(0o700)
+    apply = ["sh", str(repo / "amr/apply-launcher.sh"), str(cli), str(amr)]
+    for name, reason in [("install.lock", "另一项任务"), ("launch.lock", "退出桌面")]:
+        with (device / name).open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = subprocess.run(apply, env=env, capture_output=True, timeout=5)
+            assert result.returncode == 75 and reason in (updates / "failed").read_text()
+            assert amr.exists() and not (updates / "result.log").exists()
+    result = subprocess.run(apply, env=env, capture_output=True, text=True, check=True, timeout=5)
+    assert result.stdout.strip() == "8001779591038452 index"
+    assert not amr.exists() and not (updates / "failed").exists()
+    assist = device / "assist"
+    assist.mkdir(mode=0o700)
+    with (assist / "lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert run("uninstall", success=False).returncode == 75
+    (base / "sleep").unlink()
     with (device / "install.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         assert run("uninstall", success=False).returncode == 75
