@@ -5,7 +5,7 @@ import fallbackNotes from '../../changelog.json'
 const tasks = { hardware: '硬件与驱动信息', logs: '近期错误摘要', report: '适配报告（硬件及近期错误摘要）' }
 const actions = {
   'welcome-on': '正在保存', 'welcome-off': '正在关闭', 'welcome-seen': '正在打开协助说明',
-  'assist-local': '正在生成本机报告', 'assist-poll': '正在读取协助状态', 'assist-open': '正在申请配对码',
+  'assist-local': '正在生成本机报告', 'assist-poll': '正在读取协助状态', 'assist-open': '正在生成并上传报告',
   'assist-allow': '正在提交授权', 'assist-close': '正在结束协助', status: '读取框架状态', install: '正在安装框架', repair: '正在修复框架', desktop: '正在进入桌面',
   check: '正在检查更新', report: '正在上报诊断', launcher: '正在更新启动器',
   history: '正在读取在线更新日志', storage: '正在统计空间占用', uninstall: '正在卸载 Denial', purge: '正在卸载并清除数据' }
@@ -29,18 +29,19 @@ export default {
     },
     assistTitle() {
       if (this.ending) return '正在结束协助'
+      if (this.busy && this.operation === 'assist-open') return '正在生成并上传报告'
       if (this.assistError) return '连接中断'
-      return { closed: '开启远程协助？', waiting: '等待管理员配对', pending: '管理员申请读取', sending: '已授权 · 正在上传', ready: '已提交 · 等待新请求', failed: '上传未确认' }[this.assist.state]
+      return { closed: '分享本次适配报告？', waiting: '等待管理员配对', pending: '管理员申请读取', sending: '已授权 · 正在上传', ready: '已提交 · 等待新请求', failed: '上传未确认' }[this.assist.state]
     },
     assistText() {
       if (this.assistError) return this.assistError
       const a = this.assist
-      if (a.state === 'waiting') return '只将配对码告诉可信的管理员 · 剩余 ' + this.seconds + ' 秒'
+      if (a.state === 'waiting') return '管理员凭码可查看本次报告 · 剩余 ' + this.seconds + ' 秒'
       if (a.state === 'pending') return tasks[a.task] + ' · 请与对方核对 ' + a.job.slice(0, 6)
       if (a.state === 'sending') return '退出启动器后仍会完成本次任务。结束协助可撤销后续上传。'
       if (a.state === 'ready') return '本次配对剩余 ' + Math.ceil(this.seconds / 60) + ' 分钟。新的请求仍需确认。'
       if (a.state === 'failed') return '网络异常或任务中断，请结束后重新配对。'
-      return '设备信息与错误摘要可能含隐私。确认后后台上传。笔上再次使用时清理超 7 天记录，服务器保留 90 天。'
+      return '硬件和错误摘要可能含隐私。确认即上传，管理员凭码查看。5 分钟未配对即失效，配对后保留 90 天，笔上定期清理。'
     },
     installed() { return this.state === 'installed' || this.state === 'legacy' },
     primaryMode() { return this.installed ? 'desktop' : this.state === 'repair' ? 'repair' : this.state === 'missing' ? 'install' : 'status' },
@@ -125,7 +126,7 @@ export default {
         this.seconds = state.ttl || 0
         if (this.operation === 'assist-close') {
           this.view = 'home'
-          this.message = '远程协助已关闭'
+          this.message = '本机协助已关闭，离线时未用的配对码最多 5 分钟失效'
         }
       } catch (error) { this.assistError = String(error.message || error) }
       this.watchAssist()

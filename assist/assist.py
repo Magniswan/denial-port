@@ -85,6 +85,18 @@ def admin(db, op, target, task, now):
         event(db, s, now, "owner", "close")
         return {"closed": s["id"]}
     require(task in TASKS and (op == "pair" or op == "request" and s["state"] == "ready"))
+    if op == "pair":
+        shared = db.execute("SELECT result FROM events WHERE session=? AND action='share'",
+                            (s["id"],)).fetchone()
+        if shared:
+            # Consume exactly the snapshot voluntarily shared before the code
+            # appeared. Pairing cannot trigger a new collection on the device.
+            require(task == "report")
+            db.execute("UPDATE sessions SET code=NULL,state='ready',expires=?,task='report',job=id WHERE id=?",
+                       (now+1800, s["id"]))
+            s = db.execute("SELECT * FROM sessions WHERE id=?", (s["id"],)).fetchone()
+            event(db, s, now, "owner", "pair")
+            return {"id": s["id"], "task": "report", "state": "ready", "result": json.loads(shared["result"])}
     require(s["seen"] >= now-60)
     job = secrets.token_hex(8)
     db.execute("UPDATE sessions SET code=NULL,state='pending',task=?,job=? WHERE id=?",
@@ -94,6 +106,19 @@ def admin(db, op, target, task, now):
     return {"id": s["id"], "task": task, "verify": job[:6], "state": "pending"}
 
 
+def validated_result(body):
+    result = body.get("result")
+    require(isinstance(result, dict) and type(result.get("exit")) is int and result["exit"] in (0, 1))
+    require(type(result.get("ms")) is int and 0 <= result["ms"] <= 120000)
+    data = result.get("output")
+    require(isinstance(data, dict) and len(data) <= 100)
+    for field, lines in data.items():
+        require(re.fullmatch("[a-zA-Z0-9_]{1,64}", field) and isinstance(lines, list)
+                and len(lines) <= 48 and all(isinstance(x, str) and len(x) <= 256 for x in lines))
+    require(set(result) == {"exit", "ms", "output"})
+    return result
+
+
 def device(db, body, now):
     require(isinstance(body, dict))
     key = body.get("key")
@@ -101,7 +126,7 @@ def device(db, body, now):
     digest = hashlib.sha256(key.encode()).hexdigest()
     op = body.get("op")
     s = db.execute("SELECT * FROM sessions WHERE keyhash=?", (digest,)).fetchone()
-    if op == "open":
+    if op in ("open", "share"):
         require(not s)
         used = {r[0] for r in db.execute("SELECT code FROM sessions WHERE code IS NOT NULL")}
         require(len(used) < 500)
@@ -109,6 +134,11 @@ def device(db, body, now):
         sid = secrets.token_hex(8)
         db.execute("INSERT INTO sessions VALUES(?,?,?,'waiting',?,?,'','')",
                    (sid, digest, code, now+300, now))
+        if op == "share":
+            result = validated_result(body)
+            # Waiting sessions and their events are removed together on expiry/cancel.
+            db.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?)",
+                       (sid, now, "device", "share", "report", sid, json.dumps(result, ensure_ascii=True)))
         return dict(id=sid, code=code, state="waiting", ttl=300)
     if not s:
         return {"state": "closed"}
@@ -127,21 +157,13 @@ def device(db, body, now):
             require(s["state"] in ("pending", "running"))
             if s["state"] == "pending":
                 event(db, s, now, "device", "approve")
-                first = db.execute("SELECT count(*) FROM events WHERE session=? AND action='approve'",
+                first = db.execute("SELECT count(*) FROM events WHERE session=? AND action IN ('approve','share')",
                                    (sid,)).fetchone()[0] == 1
                 db.execute("UPDATE sessions SET state='running',expires=? WHERE id=?",
                            (now+1800 if first else s["expires"], sid))
         elif s["state"] == "running":
-            result = body.get("result")
-            require(isinstance(result, dict) and type(result.get("exit")) is int and result["exit"] in (0, 1))
-            require(type(result.get("ms")) is int and 0 <= result["ms"] <= 120000)
-            data = result.get("output")
-            require(isinstance(data, dict) and len(data) <= 100)
-            for field, lines in data.items():
-                require(re.fullmatch("[a-zA-Z0-9_]{1,64}", field) and isinstance(lines, list)
-                        and len(lines) <= 48 and all(isinstance(x, str) and len(x) <= 256 for x in lines))
-            require(set(result) == {"exit", "ms", "output"})
-            event(db, s, now, "device", "finish", json.dumps(result, ensure_ascii=False))
+            result = validated_result(body)
+            event(db, s, now, "device", "finish", json.dumps(result, ensure_ascii=True))
             db.execute("UPDATE sessions SET state='ready' WHERE id=?", (sid,))
         else:
             require(s["state"] == "ready")  # retry after lost acknowledgement

@@ -1,7 +1,7 @@
 {
   "name": "Denial",
   "appid": "8001779591038452",
-  "version": "0.1.36",
+  "version": "0.1.37",
   "description": "Denial desktop framework installer and repair",
   "icon": "icon.png",
   "quickjs": { "version": "20200705", "bigNum": false },

@@ -56,6 +56,22 @@ class ServiceTest(unittest.TestCase):
         with assist.transaction(self.db, 1900+90*86400) as db:
             self.assertFalse(assist.admin(db, "history", pair["id"], "", 1900+90*86400))
 
+    def test_share_is_single_use_and_ephemeral(self):
+        result = dict(exit=0, ms=7, output={"model":["fixture"]})
+        with assist.transaction(self.db, 100) as db:
+            a, b = [assist.device(db, dict(key=x*64,op="share",result=result),100) for x in ("a","b")]
+            with self.assertRaises(assist.Invalid):
+                assist.admin(db,"pair",a["code"],"logs",101)
+            c = assist.device(db, dict(key="c"*64,op="share",result=result),100)
+            assist.device(db,dict(key="c"*64,op="close"),101)
+            self.assertFalse(assist.admin(db,"history",c["id"],"",101))
+        with assist.transaction(self.db, 399) as db:
+            self.assertEqual(assist.admin(db,"pair",a["code"],"report",399)["result"],result)
+            self.assertIn("error",assist.admin(db,"pair",a["code"],"report",399))
+        with assist.transaction(self.db, 400) as db:
+            self.assertFalse(assist.admin(db,"history",b["id"],"",400))
+            self.assertIn("error",assist.admin(db,"pair",b["code"],"report",400))
+
     def test_cancel_unpaired(self):
         with assist.transaction(self.db, 100) as db:
             key = "d"*64
@@ -75,7 +91,7 @@ class ServiceTest(unittest.TestCase):
         assets = self.root/"assets"
         device.mkdir()
         assets.mkdir()
-        (assets/"launcher-version").write_text("0.1.36")
+        (assets/"launcher-version").write_text("0.1.37")
         (assets/"install-profile.conf").write_text(f"DENIAL_INSTALL_ROOT={device}\n")
         (assets/"install-online.sh").write_text(f'#!/bin/sh\nexec /bin/bash "{repo}/amr/install-online.sh" "$@"\n')
         (device/"latest.log").write_text("failed token=privateValue 192.0.2.1\nunrelated text\n")
@@ -107,11 +123,17 @@ class ServiceTest(unittest.TestCase):
         self.assertIn("arch", json.loads((device/"assist"/local["file"]).read_text()))
         opened = run("open")
         run("allow-"+"0"*16, False)
-        pair = cli("pair", opened["code"], "hardware")
+        pair = cli("pair", opened["code"])
         sid = pair["id"]
+        self.assertEqual(pair["state"], "ready")
+        self.assertEqual(run("poll")["state"], "ready")
+        self.assertIn("arch", pair["result"]["output"])
+        self.assertNotIn("privateValue", json.dumps(pair))
+        record = next((device/"assist").glob("audit-*-share.json"))
+        self.assertEqual(json.loads(record.read_text())["result"], pair["result"])
+        self.assertEqual([e["action"] for e in cli("history", sid)], ["share", "pair"])
         for task in ("hardware", "report", "logs"):
-            if task != "hardware":
-                pair = cli("request", sid, task)
+            pair = cli("request", sid, task)
             pending = run("poll")
             self.assertEqual(pending["state"], "pending")
             self.assertEqual(pair["verify"], pending["job"][:6])

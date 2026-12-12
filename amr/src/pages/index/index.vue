@@ -29,7 +29,7 @@
       <div :class="compact ? 'actions column' : 'actions'">
         <div v-if="!ending" class="button secondary" @click="endAssist"><text class="secondary-text">{{ assist.state === 'closed' ? '返回' : assist.state === 'pending' ? '拒绝并断开' : '结束协助' }}</text></div>
         <div v-if="!busy && assistError" class="button primary" @click="run('assist-poll')"><text class="primary-text">重试</text></div>
-        <div v-if="!busy && !assistError && assist.state === 'closed'" class="button primary" @click="run('assist-open')"><text class="primary-text">知情并生成配对码</text></div>
+        <div v-if="!busy && !assistError && assist.state === 'closed'" class="button primary" @click="run('assist-open')"><text class="primary-text">同意上传并生成配对码</text></div>
         <div v-if="!busy && !assistError && assist.state === 'pending' && seconds > 0" class="button primary" @click="allowAssist"><text class="primary-text">允许本次读取</text></div>
       </div>
     </div>

@@ -153,6 +153,41 @@ func assistCollect(root, version, task string) (json.RawMessage, error) {
 	return diagnosticPayload(data)
 }
 
+// The user approves one specific report before requesting a code. The
+// operator receives immutable data and cannot select the initial task.
+func shareReport(root, version, dir string, s assistSession) (assistView, error) {
+	start := time.Now()
+	output, err := assistCollect(root, version, "report")
+	if err != nil {
+		return assistView{}, err
+	}
+	result, err := json.Marshal(map[string]any{"exit": 0, "ms": time.Since(start).Milliseconds(), "output": output})
+	if err != nil {
+		return assistView{}, err
+	}
+	audit := filepath.Join(dir, fmt.Sprintf("audit-%019d-share.json", start.UnixNano()))
+	entry := map[string]any{"task": "report", "actor": "device", "approvedAt": start.UTC(), "status": "local", "result": json.RawMessage(result)}
+	if err := assistWrite(audit, entry); err != nil {
+		return assistView{}, err
+	}
+	assistPrune(dir)
+	v, err := s.call(context.Background(), "share", result)
+	if err != nil {
+		return assistView{}, err
+	}
+	if v.State != "waiting" {
+		return assistView{}, invalidSession
+	}
+	entry["session"] = v.ID
+	entry["job"] = v.ID
+	entry["status"] = "shared"
+	if err := assistWrite(audit, entry); err != nil {
+		_, _ = s.call(context.Background(), "close", nil)
+		return assistView{}, err
+	}
+	return v, nil
+}
+
 // A single local, approved job can finish after the page closes. Never poll
 // here for another task. Revocation removes the ticket and cancels the upload.
 func assistOnce(root, version, job string) error {
@@ -317,16 +352,17 @@ func assist(root, version, op string) error {
 		s.State = "sending"
 		return emit(s.assistView)
 	case op == "assist-open" || op == "assist-poll":
-		action := "poll"
+		var v assistView
 		if !valid {
 			k := make([]byte, 32)
 			if _, err := rand.Read(k); err != nil {
 				return err
 			}
 			s = assistSession{Key: hex.EncodeToString(k), Boot: boot}
-			action = "open"
+			v, err = shareReport(root, version, dir, s)
+		} else {
+			v, err = s.call(context.Background(), "poll", nil)
 		}
-		v, err := s.call(context.Background(), action, nil)
 		if err != nil {
 			return err
 		}
@@ -341,6 +377,9 @@ func assist(root, version, op string) error {
 		s.assistView = v
 		s.Until = time.Now().Unix() + int64(v.TTL)
 		if err := assistWrite(path, s); err != nil {
+			if !valid {
+				_, _ = s.call(context.Background(), "close", nil)
+			}
 			return err
 		}
 		if v.State == "running" {
