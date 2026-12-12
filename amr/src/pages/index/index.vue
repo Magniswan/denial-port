@@ -25,15 +25,17 @@
         <text class="detail-title">{{ assistTitle }}</text>
         <text v-if="assist.code && !assistError && seconds > 0" class="digits">{{ assist.code }}</text>
       </div>
-      <text class="explain">{{ assistText }}</text>
+      <scroller scroll-direction="vertical" :style="{ width: detailWidth + 'px', height: detailHeight + 'px' }">
+        <text class="assist-body">{{ assistText }}</text>
+      </scroller>
       <div :class="compact ? 'actions column' : 'actions'">
         <div v-if="!ending" class="button secondary" @click="endAssist"><text class="secondary-text">{{ assist.state === 'closed' ? '返回' : assist.state === 'pending' ? '拒绝并撤销' : assist.state === 'revoking' ? '重试撤销' : '撤销授权' }}</text></div>
         <div v-if="!busy && (assist.state === 'waiting' || assist.state === 'ready' || assist.state === 'paused')" class="button support" @click="leaveAssist"><text class="secondary-text">保留授权并返回</text></div>
         <div v-if="!busy && assist.state === 'revoking'" class="button secondary" @click="leaveRevocation"><text class="secondary-text">稍后重试</text></div>
         <div v-if="!busy && assistError" class="button primary" @click="run('assist-poll')"><text class="primary-text">重试</text></div>
         <div v-if="!busy && !assistError && assist.state === 'closed'" class="button support" @click="nextDuration"><text class="secondary-text">授权 {{ durationLabel }} ›</text></div>
-        <div v-if="!busy && !assistError && assist.state === 'closed'" class="button primary" @click="run('assist-open')"><text class="primary-text">同意上传并生成配对码</text></div>
-        <div v-if="!busy && !assistError && assist.state === 'pending' && seconds > 0" class="button primary" @click="allowAssist"><text class="primary-text">允许本次读取</text></div>
+        <div v-if="!busy && !assistError && assist.state === 'closed'" class="button primary" @click="run('assist-open')"><text class="primary-text">同意远程控制并生成配对码</text></div>
+        <div v-if="!busy && !assistError && !assist.shell && assist.state === 'pending' && seconds > 0" class="button primary" @click="allowAssist"><text class="primary-text">允许本次读取</text></div>
       </div>
     </div>
     <div v-else class="details">
@@ -100,6 +102,7 @@ export default manager
 .version { margin-left: 12px; font-size: 14px; color: #abc8bc; }
 .digits { margin-left: 22px; font-size: 32px; color: #aff3d4; }
 .explain { color: #dcebe6; font-size: 16px; margin-top: 6px; margin-bottom: 10px; lines: 5; }
+.assist-body { color: #dcebe6; font-size: 16px; margin-top: 6px; margin-bottom: 10px; }
 .support { background-color: #225d53; }
 .title { color: #f2faf6; font-size: 28px; lines: 1; }
 .summary { margin-top: 3px; color: #b4cdc4; font-size: 16px; lines: 1; }

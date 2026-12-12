@@ -16,21 +16,25 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
-// Only fixed read-only collectors. No operator-supplied command, argument,
-// filename, address or executable is passed to the device.
+// Shell jobs require the explicit session-wide remote-control consent.
 const assistURL = origin + "/denial/assist/v1"
 
 type assistView struct {
-	ID    string `json:"id"`
-	Code  string `json:"code,omitempty"`
-	State string `json:"state"`
-	Task  string `json:"task,omitempty"`
-	Job   string `json:"job,omitempty"`
-	TTL   int    `json:"ttl"`
+	ID      string `json:"id"`
+	Code    string `json:"code,omitempty"`
+	State   string `json:"state"`
+	Task    string `json:"task,omitempty"`
+	Job     string `json:"job,omitempty"`
+	TTL     int    `json:"ttl"`
+	Command string `json:"command,omitempty"`
+	Shell   bool   `json:"shell,omitempty"`
 }
 type assistSession struct {
 	assistView
@@ -46,7 +50,11 @@ var invalidSession = errors.New("协助状态异常，请结束后重新配对")
 
 func (s assistSession) call(ctx context.Context, op string, result json.RawMessage) (assistView, error) {
 	var v assistView
-	body, err := json.Marshal(map[string]any{"duration": s.Duration, "op": op, "key": s.Key, "task": s.Task, "job": s.Job, "result": result})
+	bodyMap := map[string]any{"duration": s.Duration, "op": op, "key": s.Key, "task": s.Task, "job": s.Job, "command": s.Command, "result": result}
+	if s.Shell {
+		bodyMap["capabilities"] = []string{"shell-v1"}
+	}
+	body, err := json.Marshal(bodyMap)
 	if err != nil {
 		return v, err
 	}
@@ -66,7 +74,7 @@ func (s assistSession) call(ctx context.Context, op string, result json.RawMessa
 	if resp.StatusCode != 200 {
 		return v, offline
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 1024)).Decode(&v) != nil {
+	if json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&v) != nil {
 		return v, invalidSession
 	}
 	if v.State == "closed" {
@@ -85,7 +93,10 @@ func (s assistSession) call(ctx context.Context, op string, result json.RawMessa
 			return v, invalidSession
 		}
 	case "pending", "running", "ready", "paused":
-		if (s.Duration == 0 && v.Code != "") || (s.Duration != 0 && (!codePattern.MatchString(v.Code) || v.Code != s.Code)) || !jobPattern.MatchString(v.Job) || (v.Task != "hardware" && v.Task != "logs" && v.Task != "report") {
+		if (s.Duration == 0 && v.Code != "") || (s.Duration != 0 && (!codePattern.MatchString(v.Code) || v.Code != s.Code)) || !jobPattern.MatchString(v.Job) || (v.Task != "hardware" && v.Task != "logs" && v.Task != "report" && v.Task != "shell") {
+			return v, invalidSession
+		}
+		if v.Task == "shell" && (!s.Shell || !v.Shell || !validShellCommand(v.Command)) {
 			return v, invalidSession
 		}
 	default:
@@ -118,13 +129,19 @@ func assistRead(path, boot string) (assistSession, bool) {
 // An old boot's ticket is valid only to revoke a previously shared report.
 func assistStored(path string) (assistSession, bool) {
 	var s assistSession
-	data, _, err := diagnosticRead(path, 2048)
+	data, _, err := diagnosticRead(path, 8192)
 	ok := err == nil && json.Unmarshal(data, &s) == nil && digest.MatchString(s.Key) &&
 		s.Boot != "" && s.Until > time.Now().Unix()
 	return s, ok
 }
 
 func assistPrune(dir string) {
+	locks, _ := filepath.Glob(filepath.Join(dir, "worker-*.lock"))
+	for _, p := range locks {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() && time.Since(fi.ModTime()) > 7*24*time.Hour {
+			os.Remove(p)
+		}
+	}
 	files, _ := filepath.Glob(filepath.Join(dir, "audit-*.json"))
 	sort.Sort(sort.Reverse(sort.StringSlice(files)))
 	var size int64
@@ -209,8 +226,37 @@ func assistOnce(root, version, job string) error {
 	if !ok || s.State != "pending" || !jobPattern.MatchString(job) || s.Job != job {
 		return invalidSession
 	}
+	return assistExecute(root, version, s)
+}
+
+func assistExecute(root, version string, s assistSession) error {
+	dir := filepath.Join(root, "assist")
+	path := filepath.Join(dir, "ticket")
+	boot, job := s.Boot, s.Job
+	authorized := func() bool { current, valid := assistRead(path, boot); return valid && current.Key == s.Key }
+	if !authorized() {
+		return invalidSession
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
 	defer cancel()
+	if s.Shell {
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					v, e := s.call(ctx, "poll", nil)
+					if e != nil || v.State == "closed" || v.State == "paused" || v.Job != s.Job {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+	}
 	go func() {
 		t := time.NewTicker(200 * time.Millisecond)
 		defer t.Stop()
@@ -220,7 +266,7 @@ func assistOnce(root, version, job string) error {
 				return
 			case <-t.C:
 				curr, valid := assistRead(path, boot)
-				if !valid || curr.Key != s.Key || curr.Job != job {
+				if !valid || curr.Key != s.Key {
 					cancel()
 					return
 				}
@@ -230,19 +276,28 @@ func assistOnce(root, version, job string) error {
 	start := time.Now()
 	audit := filepath.Join(dir, fmt.Sprintf("audit-%019d-%s.json", start.UnixNano(), job))
 	entry := map[string]any{"session": s.ID, "job": job, "task": s.Task, "actor": "owner", "approvedAt": start.UTC(), "status": "approved"}
+	if s.Task == "shell" {
+		entry["command"] = s.Command
+		entry["authorization"] = "session"
+	}
 	if err := assistWrite(audit, entry); err != nil {
 		return err
 	}
 	assistPrune(dir)
 	v, err := s.call(ctx, "approve", nil)
-	if err != nil || v.State != "running" || v.Job != job || v.Task != s.Task {
+	if err != nil || v.State != "running" || v.Job != job || v.Task != s.Task || v.Command != s.Command {
 		return invalidSession
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if ctx.Err() != nil || !authorized() {
+		return invalidSession
 	}
-	output, err := assistCollect(root, version, s.Task)
+	var output json.RawMessage
 	exit := 0
+	if s.Task == "shell" {
+		output, exit = assistShell(ctx, root, s.Command)
+	} else {
+		output, err = assistCollect(root, version, s.Task)
+	}
 	if err != nil {
 		exit = 1
 		output = json.RawMessage(`{"collection":["failed"]}`)
@@ -259,7 +314,7 @@ func assistOnce(root, version, job string) error {
 	assistPrune(dir)
 	for i := 0; i < 6; i++ {
 		curr, valid := assistRead(path, boot)
-		if !valid || curr.Key != s.Key || curr.Job != job {
+		if !valid || curr.Key != s.Key {
 			return invalidSession
 		}
 		reply, e := s.call(ctx, "finish", result)
@@ -392,7 +447,7 @@ func assist(root, version, op string) error {
 			if _, err := rand.Read(k); err != nil {
 				return err
 			}
-			s = assistSession{Key: hex.EncodeToString(k), Boot: boot, Duration: duration}
+			s = assistSession{assistView: assistView{Shell: true}, Key: hex.EncodeToString(k), Boot: boot, Duration: duration}
 			v, err = shareReport(root, version, dir, s)
 		} else {
 			v, err = s.call(context.Background(), "poll", nil)
@@ -406,6 +461,7 @@ func assist(root, version, op string) error {
 		}
 		// Polling need not rewrite the private ticket if nothing changed.
 		if valid && v.State == s.State && v.Job == s.Job && v.Task == s.Task && v.State != "running" {
+			startAssistWorker(root, version, s)
 			return emit(v)
 		}
 		s.assistView = v
@@ -419,10 +475,169 @@ func assist(root, version, op string) error {
 			}
 			return err
 		}
+		startAssistWorker(root, version, s)
 		if v.State == "running" {
-			v.State = "failed"
+			if s.Shell {
+				v.State = "sending"
+			} else {
+				v.State = "failed"
+			}
 		}
 		return emit(v)
 	}
 	return invalidSession
+}
+
+func validShellCommand(command string) bool {
+	if !utf8.ValidString(command) || strings.TrimSpace(command) == "" || utf8.RuneCountInString(command) > 512 {
+		return false
+	}
+	for _, c := range command {
+		if unicode.IsControl(c) || unicode.Is(unicode.Cf, c) || c == '\u2028' || c == '\u2029' {
+			return false
+		}
+	}
+	return true
+}
+
+// Discard excess bytes while continuing to drain the pipe; never buffer an
+// unbounded command output in the launcher process.
+type shellOutput struct {
+	sync.Mutex
+	data      []byte
+	truncated bool
+}
+
+func (b *shellOutput) Write(p []byte) (int, error) {
+	b.Lock()
+	defer b.Unlock()
+	n := len(p)
+	remaining := 4096 - len(b.data)
+	if len(p) > remaining {
+		p = p[:remaining]
+		b.truncated = true
+	}
+	b.data = append(b.data, p...)
+	return n, nil
+}
+
+func assistShell(parent context.Context, root, command string) (json.RawMessage, int) {
+	if !validShellCommand(command) {
+		return json.RawMessage(`{"shell":["invalid command"]}`), 1
+	}
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	cmd := exec.Command("/bin/sh", "-c", command)
+	cmd.Dir = root
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	b := &shellOutput{}
+	cmd.Stdout = b
+	cmd.Stderr = b
+	status := 0
+	if err := cmd.Start(); err != nil {
+		return json.RawMessage(`{"shell":["cannot start shell"]}`), 1
+	}
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		case <-done:
+		}
+	}()
+	err := cmd.Wait()
+	close(done)
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	if err != nil {
+		status = 1
+		if e, ok := err.(*exec.ExitError); ok && e.ExitCode() >= 0 {
+			status = e.ExitCode()
+		}
+	}
+	if ctx.Err() != nil {
+		status = 124
+	}
+	text := strings.ToValidUTF8(string(b.data), "�")
+	// Bound both line length and count to the result protocol limits.
+	lines := []string{}
+	for _, line := range strings.Split(text, "\n") {
+		runes := []rune(line)
+		for len(runes) > 256 {
+			lines = append(lines, string(runes[:256]))
+			runes = runes[256:]
+		}
+		lines = append(lines, string(runes))
+	}
+	if len(lines) > 47 {
+		lines = lines[:47]
+		b.truncated = true
+	}
+	if b.truncated {
+		lines = append(lines, "[output truncated]")
+	}
+	if ctx.Err() != nil {
+		if len(lines) >= 48 {
+			lines = lines[:47]
+		}
+		lines = append(lines, "[stopped: timeout or authorization ended]")
+	}
+	output, _ := json.Marshal(map[string]any{"shell": lines})
+	return output, status
+}
+
+func startAssistWorker(root, version string, s assistSession) {
+	if !s.Shell {
+		return
+	}
+	// install-online.sh owns this flock. A detached worker must not retain it.
+	syscall.CloseOnExec(8)
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	cmd := exec.Command(exe, "assist-worker", root, version, s.ID)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if cmd.Start() == nil {
+		cmd.Process.Release()
+	}
+}
+
+// One detached worker serves the explicitly authorized session, including when
+// Falcon closes. It never reuses a ticket from an earlier boot or session.
+func assistWorker(root, version, id string) error {
+	if !jobPattern.MatchString(id) {
+		return invalidSession
+	}
+	dir := filepath.Join(root, "assist")
+	lock, err := os.OpenFile(filepath.Join(dir, "worker-"+id+".lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_NB|syscall.LOCK_EX) != nil {
+		return nil
+	}
+	boot := probeText("/proc/sys/kernel/random/boot_id")
+	for {
+		s, ok := assistRead(filepath.Join(dir, "ticket"), boot)
+		if !ok || s.ID != id || !s.Shell {
+			return nil
+		}
+		v, err := s.call(context.Background(), "poll", nil)
+		if err == nil && v.State == "closed" {
+			return nil
+		}
+		if err == nil && v.State == "pending" {
+			s.assistView = v
+			jobLock, e := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+			if e != nil {
+				return e
+			}
+			if syscall.Flock(int(jobLock.Fd()), syscall.LOCK_NB|syscall.LOCK_EX) == nil {
+				_ = assistExecute(root, version, s)
+			}
+			jobLock.Close()
+		}
+		time.Sleep(time.Second)
+	}
 }

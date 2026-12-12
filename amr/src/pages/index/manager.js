@@ -3,7 +3,7 @@ import { displayLayout } from '../../layout.js'
 import fallbackNotes from '../../changelog.json'
 
 const durations = [900, 3600, 14400, 43200, 86400]
-const tasks = { hardware: '硬件与驱动信息', logs: '近期错误摘要', report: '适配报告（硬件及近期错误摘要）' }
+const tasks = { hardware: '硬件与驱动信息', logs: '近期错误摘要', report: '适配报告（硬件及近期错误摘要）', shell: '远程 shell 命令' }
 const actions = {
   'assist-local': '正在生成本机报告', 'assist-poll': '正在读取协助状态', 'assist-open': '正在生成并上传报告',
   'assist-allow': '正在提交授权', 'assist-close': '正在结束协助', status: '读取框架状态', install: '正在安装框架', repair: '正在修复框架', desktop: '正在进入桌面',
@@ -32,17 +32,20 @@ export default {
       if (this.ending) return '正在结束协助'
       if (this.busy && this.operation === 'assist-open') return '正在生成并上传报告'
       if (this.assistError) return '连接中断'
-      return { closed: '分享本次适配报告？', waiting: '等待管理员配对', pending: '管理员申请读取', sending: '已授权 · 正在上传', ready: '已连接', paused: '管理员已断开', revoking: '待联网撤销', failed: '上传未确认' }[this.assist.state]
+      if (this.assist.shell && this.assist.state === 'pending') return '正在处理远程任务'
+      if (this.assist.shell && this.assist.state === 'sending') return '正在执行远程任务'
+      return { closed: '允许远程控制？', waiting: '等待管理员配对', pending: '管理员申请读取', sending: '已授权 · 正在上传', ready: '已连接', paused: '管理员已断开', revoking: '待联网撤销', failed: '上传未确认' }[this.assist.state]
     },
     assistText() {
       if (this.assistError) return this.assistError
       const a = this.assist
+      if (a.shell && ['waiting', 'ready', 'paused', 'pending', 'sending'].includes(a.state)) return '已授权远程 shell，无需逐条确认。退出启动器仍有效，可随时撤销。剩余 ' + this.timeLeft + (a.command ? '。当前命令：' + a.command : '')
       if (a.state === 'revoking') return '本机已停止。请保持此页联网重试，服务器确认前原码仍有效，最多剩余 ' + this.timeLeft
       if (a.state === 'waiting' || a.state === 'ready' || a.state === 'paused') return (a.code ? '原码可重复查看本次报告' : '旧版会话') + ' · 剩余 ' + this.timeLeft
       if (a.state === 'pending') return tasks[a.task] + ' · 请与对方核对 ' + a.job.slice(0, 6)
       if (a.state === 'sending') return '退出启动器后仍会完成本次任务。结束协助可撤销后续上传。'
       if (a.state === 'failed') return '网络异常或任务中断，请结束后重新配对。'
-      return '硬件和错误摘要可能含隐私。确认即上传，授权期内管理员可凭码反复查看。配对后记录保留 90 天。'
+      return '确认即上传适配报告并允许管理员在所选时长内执行任意 shell 命令，无需逐条确认。命令以启动器权限运行，可能读取隐私、修改或删除文件。退出后仍有效，可随时撤销，到期停止。命令及输出上传并保留 90 天，输出可能含隐私。仅向信任的管理员提供配对码。'
     },
     installed() { return this.state === 'installed' || this.state === 'legacy' },
     primaryMode() { return this.installed ? 'desktop' : this.state === 'repair' ? 'repair' : this.state === 'missing' ? 'install' : 'status' },
@@ -79,6 +82,7 @@ export default {
       this.run('assist-poll')
     },
     allowAssist() {
+      if (this.assist.shell) return
       if (this.view !== 'assist' || this.busy || this.ending || this.assistError ||
           this.assist.state !== 'pending' || this.seconds <= 0 || !tasks[this.assist.task]) return
       this.run('assist-allow')

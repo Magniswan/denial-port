@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Single-operator diagnostics. Only the local CLI can create a task."""
+"""Single-operator remote assistance. Only the local CLI can create a task."""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -10,6 +10,7 @@ import re
 import secrets
 import sqlite3
 import time
+import unicodedata
 
 TASKS = ("hardware", "logs", "report")
 DB = "/var/lib/denial-assist/sessions.db"
@@ -42,6 +43,10 @@ def transaction(path, now):
         CREATE INDEX IF NOT EXISTS expiry ON sessions(expires);
         CREATE TABLE IF NOT EXISTS attempts(at INTEGER);
         """)
+        columns = {r[1] for r in db.execute("PRAGMA table_info(sessions)")}
+        for name, definition in (("shell", "INTEGER NOT NULL DEFAULT 0"), ("command", "TEXT NOT NULL DEFAULT ''")):
+            if name not in columns:
+                db.execute(f"ALTER TABLE sessions ADD COLUMN {name} {definition}")
         db.execute("BEGIN IMMEDIATE")
         db.execute("DELETE FROM attempts WHERE at<=?", (now-60,))
         db.execute("DELETE FROM sessions WHERE expires<=?", (now-90*86400,))
@@ -63,6 +68,11 @@ def event(db, s, now, actor, action, result=None):
 
 
 def admin(db, op, target, task, now):
+    command = ""
+    if op == "shell":
+        command = task
+        require(valid_command(command))
+        task, op = "shell", "request"
     if op == "list":
         return [dict(r) for r in db.execute(
             "SELECT id,state,task,seen,expires FROM sessions WHERE state NOT IN ('closed','waiting')")]
@@ -94,7 +104,8 @@ def admin(db, op, target, task, now):
         db.execute("UPDATE sessions SET state='closed', code=NULL, keyhash=NULL, expires=? WHERE id=?", (now, s["id"]))
         event(db, s, now, "owner", "close")
         return {"closed": s["id"]}
-    require(task in TASKS and (op == "pair" or op == "request" and s["state"] == "ready"))
+    require((task in TASKS or task == "shell" and s["shell"] and command) and
+            (op == "pair" and task != "shell" or op == "request" and s["state"] == "ready"))
     if op == "pair":
         shared = db.execute("SELECT result FROM events WHERE session=? AND action='share'",
                             (s["id"],)).fetchone()
@@ -116,16 +127,22 @@ def admin(db, op, target, task, now):
             return {"id": s["id"], "task": "report", "state": "ready", "result": json.loads(shared["result"])}
     require(s["seen"] >= now-60)
     job = secrets.token_hex(8)
-    db.execute("UPDATE sessions SET code=?,state='pending',task=?,job=? WHERE id=?",
-               (None if op == "pair" else s["code"], task, job, s["id"]))
+    db.execute("UPDATE sessions SET code=?,state='pending',task=?,job=?,command=? WHERE id=?",
+               (None if op == "pair" else s["code"], task, job, command, s["id"]))
     s = db.execute("SELECT * FROM sessions WHERE id=?", (s["id"],)).fetchone()
-    event(db, s, now, "owner", op)
+    event(db, s, now, "owner", op, json.dumps({"command": command}) if command else None)
     return {"id": s["id"], "task": task, "verify": job[:6], "state": "pending"}
 
 
-def validated_result(body):
+def valid_command(command):
+    return (isinstance(command, str) and 0 < len(command) <= 512 and command.strip() and
+            all(not unicodedata.category(c).startswith("C") and c not in "\u2028\u2029" for c in command))
+
+
+def validated_result(body, shell=False):
     result = body.get("result")
-    require(isinstance(result, dict) and type(result.get("exit")) is int and result["exit"] in (0, 1))
+    require(isinstance(result, dict) and type(result.get("exit")) is int and
+            0 <= result["exit"] <= (255 if shell else 1))
     require(type(result.get("ms")) is int and 0 <= result["ms"] <= 120000)
     data = result.get("output")
     require(isinstance(data, dict) and len(data) <= 100)
@@ -153,17 +170,21 @@ def device(db, body, now):
         require(len(used) < 500)
         code = secrets.choice([f"{i:04}" for i in range(10000) if f"{i:04}" not in used])
         sid = secrets.token_hex(8)
-        db.execute("INSERT INTO sessions VALUES(?,?,?,'waiting',?,?,'','')",
+        db.execute("INSERT INTO sessions(id,keyhash,code,state,expires,seen,task,job) VALUES(?,?,?,'waiting',?,?,'','')",
                    (sid, digest, code, now+duration, now))
+        if op == "timed-share" and body.get("capabilities") == ["shell-v1"]:
+            db.execute("UPDATE sessions SET shell=1 WHERE id=?", (sid,))
         if op == "timed-share":
             db.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?)",
-                       (sid, now, "device", "duration", "report", sid, json.dumps({"seconds":duration})))
+                       (sid, now, "device", "duration", "report", sid,
+                        json.dumps({"seconds":duration, "shell":body.get("capabilities") == ["shell-v1"]})))
         if op in ("share", "timed-share"):
             result = validated_result(body)
             # Waiting sessions and their events are removed together on expiry/cancel.
             db.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?)",
                        (sid, now, "device", "share", "report", sid, json.dumps(result, ensure_ascii=True)))
-        return dict(id=sid, code=code, state="waiting", ttl=duration)
+        return dict(id=sid, code=code, state="waiting", ttl=duration,
+                    shell=op == "timed-share" and body.get("capabilities") == ["shell-v1"])
     if not s:
         return {"state": "closed"}
     sid = s["id"]
@@ -177,7 +198,11 @@ def device(db, body, now):
         return {"state": "closed"}
     if op in ("approve", "finish"):
         require(s["job"] and body.get("job") == s["job"] and body.get("task") == s["task"])
+        if s["task"] == "shell":
+            require(body.get("command") == s["command"])
         if op == "approve":
+            if s["task"] == "shell":
+                require(s["state"] == "pending")  # execution grants are never replayable
             require(s["state"] in ("pending", "running"))
             if s["state"] == "pending":
                 event(db, s, now, "device", "approve")
@@ -186,7 +211,7 @@ def device(db, body, now):
                 db.execute("UPDATE sessions SET state='running',expires=? WHERE id=?",
                            (now+1800 if first else s["expires"], sid))
         elif s["state"] == "running":
-            result = validated_result(body)
+            result = validated_result(body, shell=s["task"] == "shell")
             event(db, s, now, "device", "finish", json.dumps(result, ensure_ascii=True))
             db.execute("UPDATE sessions SET state='ready' WHERE id=?", (sid,))
         else:
@@ -196,7 +221,8 @@ def device(db, body, now):
     db.execute("UPDATE sessions SET seen=? WHERE id=?", (now, sid))
     s = db.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
     return dict(id=sid, code=s["code"] or "", task=s["task"], job=s["job"],
-                state=s["state"], ttl=s["expires"]-now)
+                state=s["state"], ttl=s["expires"]-now,
+                command=s["command"] if s["task"] == "shell" else "", shell=bool(s["shell"]))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -243,12 +269,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", default=DB)
     sub = parser.add_subparsers(dest="op", required=True)
-    for op in ("serve", "list", "pair", "connect", "disconnect", "request", "history", "close"):
+    for op in ("serve", "list", "pair", "connect", "disconnect", "request", "shell", "history", "close"):
         cmd = sub.add_parser(op)
         if op not in ("list", "serve"):
             cmd.add_argument("target", metavar="CODE" if op in ("pair","connect","disconnect") else "ID")
         if op in ("pair", "request"):
             cmd.add_argument("task", choices=TASKS, nargs="?", default="report")
+        if op == "shell":
+            cmd.add_argument("task", metavar="COMMAND")
     args = parser.parse_args()
     if args.op == "serve":
         with Server(("127.0.0.1", 19176), Handler) as server:

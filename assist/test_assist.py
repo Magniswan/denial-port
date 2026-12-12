@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -99,6 +100,45 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(assist.device(db, dict(key=key, op="close"), 101)["state"], "closed")
             self.assertEqual(db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
 
+    def test_session_shell_permissions(self):
+        result = dict(exit=0, ms=7, output={"model":["fixture"]})
+        with assist.transaction(self.db, 100) as db:
+            for key, caps in (("a"*64, []), ("b"*64, ["shell-v1"])):
+                opened = assist.device(db, dict(key=key, op="timed-share", duration=900,
+                                               capabilities=caps, result=result), 100)
+                sid = assist.admin(db,"connect",opened["code"],"",100)["id"]
+                if not caps:
+                    with self.assertRaises(assist.Invalid):
+                        assist.admin(db,"shell",sid,"echo test",100)
+                    continue
+                for command in ("", "x\ny", "echo \u202e", "x"*513):
+                    with self.assertRaises(assist.Invalid):
+                        assist.admin(db,"shell",sid,command,100)
+                assist.admin(db,"shell",sid,"echo 测试; exit 7",100)
+                pending=assist.device(db,dict(key=key,op="poll"),100)
+                self.assertEqual(pending["command"],"echo 测试; exit 7")
+                request=dict(key=key,task="shell",job=pending["job"],command=pending["command"])
+                with self.assertRaises(assist.Invalid):
+                    assist.device(db,dict(request,op="approve",command="echo altered"),100)
+                assist.device(db,dict(request,op="approve"),100)
+                with self.assertRaises(assist.Invalid):
+                    assist.device(db,dict(request,op="approve"),100)
+                assist.device(db,dict(request,op="finish",result=dict(exit=7,ms=8,output={"shell":["测试"]})),100)
+                assist.admin(db,"shell",sid,"echo second",100)
+                with self.assertRaises(assist.Invalid):
+                    assist.device(db,dict(request,op="approve"),100)
+
+    def test_migrate_old_database(self):
+        with sqlite3.connect(self.db) as db:
+            db.execute("CREATE TABLE sessions(id TEXT PRIMARY KEY,keyhash TEXT UNIQUE,code TEXT UNIQUE,state TEXT,expires INTEGER,seen INTEGER,task TEXT,job TEXT)")
+            db.execute("INSERT INTO sessions VALUES('old','hash','0081','ready',1000,100,'report','job')")
+        with assist.transaction(self.db,100) as db:
+            old=db.execute("SELECT * FROM sessions WHERE id='old'").fetchone()
+            self.assertEqual(old["shell"],0)
+            self.assertEqual(old["command"],"")
+            with self.assertRaises(assist.Invalid):
+                assist.admin(db,"shell","old","id",100)
+
     def test_real_cli_and_device(self):
         repo = Path(__file__).resolve().parents[1]
         server = assist.Server(("127.0.0.1", 0), assist.Handler)
@@ -128,7 +168,7 @@ class ServiceTest(unittest.TestCase):
         def run(mode, success=True):
             p = subprocess.run(["sh", repo/"amr/framework-launcher.sh", assets, device,
                                 "assist-"+mode, self.root/"legacy"], capture_output=True, timeout=15)
-            self.assertEqual(p.returncode == 0, success, p.stderr)
+            self.assertEqual(p.returncode == 0, success, (p.stdout, p.stderr))
             if success:
                 details = (device/"manager-details.json").read_text()
                 self.assertNotIn("Key", details)
@@ -164,13 +204,7 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(run("poll")["state"],"ready")
         for task in ("hardware", "report", "logs"):
             pair = cli("request", sid, task)
-            pending = run("poll")
-            self.assertEqual(pending["state"], "pending")
-            self.assertEqual(pair["verify"], pending["job"][:6])
-            self.assertEqual(cli("history", sid)[-1]["actor"], "owner")
-            run("allow-"+"0"*16, False)
-            self.assertEqual(run("allow-"+pending["job"])["state"], "sending")
-            # No launcher subprocess left. Check for completion via SSH CLI only.
+            # Session consent is sufficient: no per-job user action or open page.
             for _ in range(60):
                 if cli("list")[0]["state"] == "ready":
                     break
@@ -185,10 +219,36 @@ class ServiceTest(unittest.TestCase):
             for private in ("privateValue", "192.0.2.1", "unrelated text"):
                 self.assertNotIn(private, json.dumps(result))
             audit = device/"assist"
-            local = list(audit.glob("audit-*-"+pending["job"]+".json"))
+            local = list(audit.glob("audit-*-"+cli("history",sid)[-1]["job"]+".json"))
             self.assertEqual(json.loads(local[0].read_text())["result"], result)
+
+        def wait_result():
+            for _ in range(100):
+                history=cli("history",sid)
+                if history[-1]["action"]=="finish":
+                    return history[-1]["result"]
+                time.sleep(.1)
+            self.fail(str(history)[-400:])
+
+        for command, code, text in (("printf shell-ok; echo once >> count",0,"shell-ok"),
+                                     ("printf second; exit 7",7,"second"),
+                                     ("head -c 100000 /dev/zero | tr '\\000' x",0,"[output truncated]")):
+            cli("shell",sid,command)
+            result=wait_result()
+            self.assertEqual(result["exit"],code)
+            self.assertIn(text,"\n".join(result["output"]["shell"]))
+        self.assertEqual((device/"count").read_text(),"once\n")
+        # Server-side disconnect must kill an active process group as well.
+        cli("shell",sid,"touch started; sleep 8; touch should-not-exist")
+        for _ in range(100):
+            if (device/"started").exists(): break
+            time.sleep(.1)
+        self.assertTrue((device/"started").exists())
+        cli("disconnect",opened["code"])
+        time.sleep(2)
+        self.assertFalse((device/"should-not-exist").exists())
+        cli("connect",opened["code"])
         cli("request", sid, "logs")
-        self.assertEqual(run("poll")["state"], "pending")
         self.assertEqual(run("close")["state"], "closed")
         self.assertFalse(cli("list"))
         self.assertFalse((device/"assist/ticket").exists())
@@ -206,6 +266,30 @@ class ServiceTest(unittest.TestCase):
         ticket.write_text(json.dumps(record))
         self.assertEqual(run("poll")["state"], "closed")
         self.assertFalse(ticket.exists())
+        # Local revocation stops the running group without waiting for HTTP.
+        opened=run("open-900")
+        sid=cli("connect",opened["code"])["id"]
+        cli("shell",sid,"touch local-started; sleep 8; touch local-escaped")
+        for _ in range(100):
+            if (device/"local-started").exists(): break
+            time.sleep(.1)
+        self.assertTrue((device/"local-started").exists())
+        self.assertEqual(run("close")["state"],"closed")
+        time.sleep(.5)
+        self.assertFalse((device/"local-escaped").exists())
+        # Service expiry also reaches the executing shell with no open page.
+        opened=run("open-900")
+        sid=cli("connect",opened["code"])["id"]
+        cli("shell",sid,"touch expiry-started; sleep 8; touch expiry-escaped")
+        for _ in range(100):
+            if (device/"expiry-started").exists(): break
+            time.sleep(.1)
+        self.assertTrue((device/"expiry-started").exists())
+        with assist.transaction(self.db,int(time.time())) as db:
+            db.execute("UPDATE sessions SET expires=? WHERE id=?",(int(time.time()),sid))
+        time.sleep(2)
+        self.assertFalse((device/"expiry-escaped").exists())
+        self.assertEqual(run("poll")["state"],"closed")
         # Closing remains local and immediate even when the server is down.
         run("open-14400")
         server.shutdown()

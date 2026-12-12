@@ -608,6 +608,9 @@ func launcherUpdate(e Reply, installed, dir, family string) error {
 }
 
 func run(a []string) error {
+	if len(a) == 5 && a[1] == "assist-worker" {
+		return assistWorker(a[2], a[3], a[4])
+	}
 	if len(a) == 5 && a[1] == "assist-once" {
 		return assistOnce(a[2], a[3], a[4])
 	}

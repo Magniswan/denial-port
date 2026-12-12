@@ -209,3 +209,19 @@ assert.equal(afterBoot.view, 'home')
 assert.equal(afterBoot.assistActive, true)
 assert.equal(timers.size, 0)
 console.log('PASS: no automatic assistance on startup, explicit navigation preserves authorization')
+
+afterBoot.enterAssist()
+details = { state: 'closed' }
+finish(afterBoot)
+assert.match(afterBoot.assistText, /任意 shell 命令.*无需逐条确认/)
+assert.match(afterBoot.assistText, /修改或删除文件/)
+assert.match(afterBoot.assistText, /90 天/)
+details = { state: 'pending', shell: true, task: 'shell', command: 'echo hello', job: 'cafe2200000000af', ttl: 900 }
+afterBoot.run('assist-poll')
+finish(afterBoot)
+assert.match(afterBoot.assistText, /无需逐条确认/)
+assert.match(afterBoot.assistText, /echo hello/)
+const shellCalls = calls.length
+afterBoot.allowAssist()
+assert.equal(calls.length, shellCalls)
+console.log('PASS: session-wide shell consent explains permissions and needs no per-command action')
