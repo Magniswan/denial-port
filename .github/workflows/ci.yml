@@ -48,9 +48,9 @@ jobs:
       - name: 启动器管理流程
         run: node tools/test-launcher.mjs
 
-      - name: 下载器与启动器管理（Go）
+      # test-launcher-management.py 需要 dist/ 下已构建的 AMR（依赖厂商工具链，
+      # 不在仓库内），因此只在本地/带产物的环境运行；这里跑下载器自身的测试。
+      - name: 下载器（Go）
         run: |
           cd amr/downloader
           GO111MODULE=off go test .
-          cd ../..
-          python3 tools/test-launcher-management.py
