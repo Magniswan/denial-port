@@ -41,6 +41,25 @@ long long now_ms() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::steady_clock::now().time_since_epoch()).count();
 }
+// 板型判定：默认支持 Orange；安装配置里带了 DENIAL_DEVICE_COMPATIBLE 时以它为准，
+// 这样同一份监督器可以服务多种机型，不需要为每种机型单独编一个二进制。
+bool board_supported() {
+  const std::string compatible = read_file("/proc/device-tree/compatible");
+  if (const char* configured = std::getenv("DENIAL_DEVICE_COMPATIBLE")) {
+    if (configured[0]) return compatible.find(configured) != std::string::npos;
+  }
+  return compatible.find("rockchip,rk3562-orange") != std::string::npos ||
+         compatible.find("rockchip,rk3562-melon") != std::string::npos;
+}
+
+// 同一块板子的输入设备 by-path 命名会因 udev / busybox 不同而不同，取第一个存在的。
+const char* first_present(std::initializer_list<const char*> candidates) {
+  for (const char* path : candidates) {
+    if (path && !access(path, F_OK)) return path;
+  }
+  return *candidates.begin();
+}
+
 std::string read_file(const std::string& path) {
   std::ifstream in(path.c_str());
   return std::string(std::istreambuf_iterator<char>(in), {});
@@ -273,7 +292,7 @@ int main(int argc, char** argv) {
   struct utsname machine = {};
   if (uname(&machine) || std::strcmp(machine.machine, "aarch64") ||
       std::strcmp(machine.release, "5.10.160") || geteuid() != 0 ||
-      read_file("/proc/device-tree/compatible").find("rockchip,rk3562-orange") == std::string::npos) {
+      !board_supported()) {
     std::fprintf(stderr, "DENIAL_SESSION_FATAL unsupported device\n");
     return 92;
   }
@@ -299,11 +318,17 @@ int main(int argc, char** argv) {
   const char* home_path = std::getenv("DENIAL_HOME_DEVICE");
   const char* power_path = std::getenv("DENIAL_POWER_DEVICE");
   int home = home_path ? key_device(home_path, nullptr, KEY_HOME)
-                       : key_device("/dev/input/by-path/adc-keys", "adc-keys", KEY_HOME);
+                       : key_device(first_present({"/dev/input/by-path/adc-keys",
+                                                   "/dev/input/by-path/platform-adc-keys-event"}),
+                                    "adc-keys", KEY_HOME);
   int power = power_path ? key_device(power_path, nullptr, KEY_POWER)
-                         : key_device("/dev/input/by-path/rk805-pwrkey", "rk805 pwrkey", KEY_POWER);
+                         : key_device(first_present({"/dev/input/by-path/rk805-pwrkey",
+                                                     "/dev/input/by-path/platform-ff200000.i2c-platform-rk805-pwrkey-event"}),
+                                      "rk805 pwrkey", KEY_POWER);
   const std::string backlight = backlight_path();
-  const HynitronPanel panel{"/dev/input/by-path/hyn_ts", "/sys/kernel/touchscreen/tp_suspend",
+  const std::string touch = first_present({"/dev/input/by-path/hyn_ts",
+                                           "/dev/input/by-path/platform-ffa00000.i2c-event"});
+  const HynitronPanel panel{touch, "/sys/kernel/touchscreen/tp_suspend",
                             "/sys/class/drm/card0-DSI-1/dpms", backlight};
   int brightness = backlight.empty() ? 0 :
       std::atoi(read_file(backlight + "/brightness").c_str());

@@ -10,6 +10,8 @@ on:
       - '.github/workflows/build-launcher.yml'
       - 'tools/build-launcher-linux.sh'
       - 'amr/jsapi.c'
+      - 'amr/display-session.cpp'
+      - 'amr/session_policy.h'
       - 'amr/downloader/main.go'
   workflow_dispatch:
     inputs:
@@ -92,6 +94,16 @@ jobs:
           sh tools/build-launcher-linux.sh
           ls -l dist/*.amr
 
+      - name: 编译显示监督器（display-session）
+        id: supervisor
+        run: |
+          set -euo pipefail
+          "${{ steps.toolchain.outputs.dir }}/bin/aarch64-buildroot-linux-gnu-g++" \
+            -std=c++11 -O2 -Wall -Wextra -Werror -static-libstdc++ -static-libgcc \
+            -I amr amr/display-session.cpp -o dist/display-session
+          ls -l dist/display-session
+          echo "sha256=$(sha256sum dist/display-session | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
@@ -99,5 +111,6 @@ jobs:
           path: |
             dist/*.amr
             dist/*.amr.sha256
+            dist/display-session
           if-no-files-found: error
           retention-days: 14
