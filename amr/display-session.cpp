@@ -41,6 +41,8 @@ long long now_ms() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::steady_clock::now().time_since_epoch()).count();
 }
+std::string read_file(const std::string& path);
+
 // 板型判定：默认支持 Orange；安装配置里带了 DENIAL_DEVICE_COMPATIBLE 时以它为准，
 // 这样同一份监督器可以服务多种机型，不需要为每种机型单独编一个二进制。
 bool board_supported() {
