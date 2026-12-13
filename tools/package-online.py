@@ -12,7 +12,7 @@ from part_archive import archive, finish_release, sha, share_blobs
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "catalog"))
-from profile_catalog import load_catalog, release_header
+from profile_catalog import load_catalog, prepare_script, release_header
 dist = root / "dist"
 version, program_path = sys.argv[1:]
 target_release = dist / ("online-" + version)
@@ -160,7 +160,10 @@ with tempfile.TemporaryDirectory(prefix="denial-distribution-") as tmp, tempfile
         copy(root/"amr"/name,program/name)
     for name in ("MaterialIcons-Regular.otf","MaterialIcons_LICENSE.txt"):
         copy(kb/name,program/"shell-fonts"/name)
-    copy(root/"catalog/prepare-orange.sh",program/"prepare-device.sh")
+    # 其它板型的 program 树由 compose-release --part program=<dir> 提供；
+    # 本打包入口固定面向 Orange profile，但 prepare 脚本改为按 profile 声明读取。
+    profiles, _apps = load_catalog(root/"catalog")
+    copy(root/prepare_script(profiles["rk3562-orange-v10"]),program/"prepare-device.sh")
     subprocess.run(["sh", root/"tools/stage-app-center.sh", program], check=True)
     subprocess.run(["sh", root/"tools/build-notification-helper.sh", program], check=True)
     subprocess.run(["sh", root/"tools/build-gtk-file-chooser.sh", program], check=True)

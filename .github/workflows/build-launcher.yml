@@ -1,0 +1,116 @@
+name: Build Launcher AMR
+
+# 启动器 AMR 需要 Falcon CLI、buildroot aarch64 工具链与 SDK 头文件，
+# 这些都能在 Linux 上取到，因此可以完全在 CI 出包，不需要 Windows/WSL。
+# 手动触发：可指定目录服务地址（自建镜像）与 SDK 来源。
+on:
+  # 改动构建脚本或工作流本身时自动出包，便于验证链路；其它改动不触发（避免白烧额度）
+  push:
+    paths:
+      - '.github/workflows/build-launcher.yml'
+      - 'tools/build-launcher-linux.sh'
+      - 'amr/jsapi.c'
+      - 'amr/display-session.cpp'
+      - 'amr/session_policy.h'
+      - 'amr/downloader/main.go'
+  workflow_dispatch:
+    inputs:
+      origin:
+        description: '目录服务地址（下载器内置，留空用上游默认）'
+        required: false
+        default: ''
+      abi:
+        description: '启动器 ABI'
+        required: false
+        default: 'falcon-aarch64-glibc'
+      sdk_repo:
+        description: '提供 iot-miniapp-sdk 头文件的仓库'
+        required: false
+        default: 'xiroic-x/wifi-login'
+      sdk_path:
+        description: 'SDK include 目录在该仓库中的路径'
+        required: false
+        default: 'native/sdk/include'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+
+      - name: 安装 Falcon CLI 1.0.32
+        run: npm install -g aiot-vue-cli@1.0.32
+
+      - name: 取 buildroot aarch64 工具链（缓存）
+        id: toolchain
+        run: |
+          set -euo pipefail
+          DIR="$RUNNER_TEMP/aarch64--glibc--stable-2018.11-1"
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          if [ -x "$DIR/bin/aarch64-buildroot-linux-gnu-gcc" ]; then
+            echo "缓存命中"; exit 0
+          fi
+          URL="https://github.com/penosext/Cloudpan/releases/download/toolchains/aarch64--glibc--stable-2018.11-1.tar.bz2"
+          curl -fsSL "$URL" -o "$RUNNER_TEMP/tc.tar.bz2"
+          mkdir -p "$RUNNER_TEMP/tc"
+          tar -xf "$RUNNER_TEMP/tc.tar.bz2" -C "$RUNNER_TEMP/tc"
+          mv "$RUNNER_TEMP/tc/aarch64--glibc--stable-2018.11-1" "$DIR"
+          "$DIR/bin/aarch64-buildroot-linux-gnu-gcc" --version | head -1
+
+      - name: 取 SDK 头文件
+        env:
+          SDK_REPO: ${{ inputs.sdk_repo || 'xiroic-x/wifi-login' }}
+          SDK_PATH: ${{ inputs.sdk_path || 'native/sdk/include' }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --filter=blob:none --sparse \
+            "https://github.com/$SDK_REPO.git" "$RUNNER_TEMP/sdk-src"
+          cd "$RUNNER_TEMP/sdk-src"
+          git sparse-checkout set "$SDK_PATH"
+          test -f "$SDK_PATH/jsmodules/JSCModuleExtension.h" || {
+            echo "SDK 里缺少 jsmodules/JSCModuleExtension.h"; exit 1; }
+          echo "SDK_INCLUDE=$RUNNER_TEMP/sdk-src/$SDK_PATH" >> "$GITHUB_ENV"
+
+      - name: 构建 AMR
+        env:
+          CC: ${{ steps.toolchain.outputs.dir }}/bin/aarch64-buildroot-linux-gnu-gcc
+          ORIGIN: ${{ inputs.origin || '' }}
+          LAUNCHER_ABI: ${{ inputs.abi || 'falcon-aarch64-glibc' }}
+        run: |
+          set -euo pipefail
+          sh tools/build-launcher-linux.sh
+          ls -l dist/*.amr
+
+      - name: 编译显示监督器（display-session）
+        id: supervisor
+        run: |
+          set -euo pipefail
+          "${{ steps.toolchain.outputs.dir }}/bin/aarch64-buildroot-linux-gnu-g++" \
+            -std=c++11 -O2 -Wall -Wextra -Werror -static-libstdc++ -static-libgcc \
+            -I amr amr/display-session.cpp -o dist/display-session
+          ls -l dist/display-session
+          echo "sha256=$(sha256sum dist/display-session | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcher-amr
+          path: |
+            dist/*.amr
+            dist/*.amr.sha256
+            dist/display-session
+          if-no-files-found: error
+          retention-days: 14

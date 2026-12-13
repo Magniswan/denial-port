@@ -7,6 +7,11 @@ import re
 CATALOG = Path(__file__).resolve().parent
 ID = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
 FIELDS = ("profile", "arch", "kernel", "compatible", "protocol", "version")
+DEFAULT_PREPARE = "catalog/prepare-orange.sh"
+
+
+def prepare_script(profile):
+    return profile.get("prepare", DEFAULT_PREPARE)
 
 
 def names(items):
@@ -41,6 +46,11 @@ def load_catalog(root=CATALOG):
                 or not names(profile["apps"]) or not set(profile["apps"]) <= apps.keys()
                 or set(base).intersection(profile["apps"])):
             raise ValueError(f"Invalid or ambiguous device profile: {path.name}")
+        if "prepare" in profile:
+            prepare = profile["prepare"]
+            if (not isinstance(prepare, str) or PurePosixPath(prepare).is_absolute()
+                    or not (root.parent / prepare).is_file()):
+                raise ValueError(f"Missing prepare script for {key}: {prepare}")
         targets.add(target)
         abi = json.loads((root / "launcher-abis" / (profile["launcherAbi"] + ".json")).read_bytes())
         if profile["arch"] not in abi["kernelArches"]:

@@ -280,7 +280,11 @@ if [ ! -f "$root/.migration-complete" ]; then
             mv "$work/migrated" "$root/$name"
         fi
     done
-    if [ -L "$root/data/fonts" ]; then ln -sfn "$root/current/runtime/share/fonts" "$root/data/fonts"; fi
+    # busybox 的 ln 在目标是目录软链时会跟进去，先删再建才幂等
+    if [ -L "$root/data/fonts" ]; then
+        rm -f "$root/data/fonts"
+        ln -s "$root/current/runtime/share/fonts" "$root/data/fonts"
+    fi
     touch "$root/.migration-complete"
 fi
 cp "$work/parts" "$tree/installed.parts"

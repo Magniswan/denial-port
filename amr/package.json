@@ -1,11 +1,19 @@
 {
-  "name": "Denial",
-  "appid": "8001779591038452",
-  "version": "0.1.42",
-  "description": "Denial desktop framework installer and repair",
-  "icon": "icon.png",
-  "quickjs": { "version": "20200705", "bigNum": false },
-  "single-js-bundle": true,
-  "simulator": { "path": "", "page": "index" },
-  "devDependencies": { "aiot-vue-cli": "1.0.32" }
+ "name": "Denial",
+ "appid": "8001779591038452",
+ "version": "0.1.46",
+ "description": "Denial desktop framework installer and repair",
+ "icon": "icon.png",
+ "quickjs": {
+  "version": "20200705",
+  "bigNum": false
+ },
+ "single-js-bundle": true,
+ "simulator": {
+  "path": "",
+  "page": "index"
+ },
+ "devDependencies": {
+  "aiot-vue-cli": "1.0.32"
+ }
 }

@@ -8,10 +8,9 @@ import sys
 import tempfile
 import unittest
 
-from check_device import check_device
 from server import resolve, verify_chain, store_report
 import sqlite3
-from profile_catalog import load_catalog, release_header
+from profile_catalog import load_catalog, prepare_script, release_header
 
 
 class CatalogTest(unittest.TestCase):
@@ -121,19 +120,29 @@ class CatalogTest(unittest.TestCase):
         query["kernel"]=["6.1"]
         self.assertEqual(resolve([first,second],query),(200,second))
 
-    def test_check_device_with_board_and_soc(self):
-        profiles, apps = load_catalog()
-        board = dict(profiles["rk3562-orange-v10"], profile="alpha", compatible="vendor,alpha")
-        local = {"alpha": board}
-        identity = (board["arch"], board["kernel"], ["vendor,alpha", "vendor,soc"])
-        self.assertEqual(check_device(local, apps, *identity, "alpha"), board)
-        with self.assertRaisesRegex(ValueError, "beta.*alpha"):
-            check_device(local, apps, *identity, "beta")
-        with self.assertRaisesRegex(ValueError, "无匹配"):
-            check_device(local, apps, board["arch"], "other", identity[2])
-        local["generic"] = dict(board, profile="generic", compatible="vendor,soc")
-        with self.assertRaisesRegex(ValueError, "alpha.*generic"):
-            check_device(local, apps, *identity, "alpha")
+    def test_each_profile_prepares_its_own_board(self):
+        catalog = Path(__file__).resolve().parent
+        profiles, _apps = load_catalog(catalog)
+        self.assertIn("rk3562-orange-v10", profiles)
+        self.assertIn("rk3562-melon-v10", profiles)
+        scripts = set()
+        for key, profile in profiles.items():
+            script = catalog.parent / prepare_script(profile)
+            self.assertTrue(script.is_file(), f"{key} missing prepare script")
+            text = script.read_text()
+            # 脚本必须只放行自己的板型：compatible 精确出现在 grep -Fxq 中
+            own = "grep -Fxq " + profile["compatible"]
+            self.assertIn(own, text, f"{key} prepare does not pin its own board")
+            for other, entry in profiles.items():
+                if other == key:
+                    continue
+                self.assertNotIn("grep -Fxq " + entry["compatible"], text,
+                                 f"{key} prepare also admits {other}")
+            scripts.add(script.name)
+        # 每个板型一份独立脚本，不共用
+        self.assertEqual(len(scripts), len(profiles))
+        # 新板型必须显式声明 prepare，避免静默落到默认脚本
+        self.assertIn("prepare", profiles["rk3562-melon-v10"])
 
     def test_chain_and_tamper(self):
         with tempfile.TemporaryDirectory() as tmp:

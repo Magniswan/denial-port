@@ -119,11 +119,19 @@ stock_bluealsa_owner() {
 suspend_stock_bluetooth_audio() (
     owner=$(stock_bluealsa_owner) || return 1
     [ -n "$owner" ] || return 0
-    [ "$(readlink "/proc/$owner/exe")" = /usr/bin/bluealsa ] || return 1
+    # 只有识别出「原厂 bluealsa → guardian_run/runBlueAlsa」这条链才需要暂停；
+    # 其它机型（如 melon）的音频服务形状不同，视为无需暂停而不是失败。
+    if [ "$(readlink "/proc/$owner/exe")" != /usr/bin/bluealsa ]; then
+        echo 'DENIAL_BLUETOOTH stock audio uses an unrecognized layout; leaving it running' >&2
+        return 0
+    fi
     parent=$(awk '{ print $4 }' "/proc/$owner/stat") || return 1
     guardian=$(awk '{ print $4 }' "/proc/$parent/stat") || return 1
-    [ "$(readlink "/proc/$guardian/exe")" = /usr/bin/guardian_run ] || return 1
-    tr '\000' '\n' <"/proc/$guardian/cmdline" | grep -Fxq /usr/bin/runBlueAlsa || return 1
+    if [ "$(readlink "/proc/$guardian/exe")" != /usr/bin/guardian_run ] ||
+        ! tr '\000' '\n' <"/proc/$guardian/cmdline" | grep -Fxq /usr/bin/runBlueAlsa; then
+        echo 'DENIAL_BLUETOOTH stock audio guardian mismatch; leaving it running' >&2
+        return 0
+    fi
     started=$(awk '{ print $22 }' "/proc/$guardian/stat") || return 1
     [ -n "$started" ] || return 1
     printf '%s %s\n' "$guardian" "$started" >"$1.tmp" && mv -f "$1.tmp" "$1" || return 1

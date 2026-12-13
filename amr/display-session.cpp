@@ -41,6 +41,27 @@ long long now_ms() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::steady_clock::now().time_since_epoch()).count();
 }
+std::string read_file(const std::string& path);
+
+// 板型判定：默认支持 Orange；安装配置里带了 DENIAL_DEVICE_COMPATIBLE 时以它为准，
+// 这样同一份监督器可以服务多种机型，不需要为每种机型单独编一个二进制。
+bool board_supported() {
+  const std::string compatible = read_file("/proc/device-tree/compatible");
+  if (const char* configured = std::getenv("DENIAL_DEVICE_COMPATIBLE")) {
+    if (configured[0]) return compatible.find(configured) != std::string::npos;
+  }
+  return compatible.find("rockchip,rk3562-orange") != std::string::npos ||
+         compatible.find("rockchip,rk3562-melon") != std::string::npos;
+}
+
+// 同一块板子的输入设备 by-path 命名会因 udev / busybox 不同而不同，取第一个存在的。
+const char* first_present(std::initializer_list<const char*> candidates) {
+  for (const char* path : candidates) {
+    if (path && !access(path, F_OK)) return path;
+  }
+  return *candidates.begin();
+}
+
 std::string read_file(const std::string& path) {
   std::ifstream in(path.c_str());
   return std::string(std::istreambuf_iterator<char>(in), {});
@@ -123,6 +144,97 @@ void restore_firmware_idle(const Process& idle) {
   if (send_signal(idle, SIGCONT))
     std::fprintf(stderr, "DENIAL_FIRMWARE_IDLE restored pid=%d\n", idle.pid);
 }
+// 部分机型（如 melon）的系统界面由 weston 合成，它独自持有 DRM master。
+// 交接时必须真正结束 weston（SIGSTOP 不会释放 fd），退出时再按原参数拉起。
+Process weston_process() {
+  glob_t entries = {};
+  Process found;
+  if (glob("/proc/[0-9]*", 0, nullptr, &entries) == 0) {
+    for (size_t i = 0; i < entries.gl_pathc; ++i) {
+      const char* name = strrchr(entries.gl_pathv[i], '/');
+      Process candidate = process(std::atoi(name + 1));
+      if (!matches_exe(candidate, "/usr/bin/weston") ||
+          !alive(candidate) || stopped(candidate)) continue;
+      if (found.pid > 1) { found = Process{}; break; }
+      found = candidate;
+    }
+  }
+  globfree(&entries);
+  return found;
+}
+
+void restart_weston() {
+  if (access("/usr/bin/weston", X_OK)) return;
+  pid_t child = fork();
+  if (child != 0) return;
+  setsid();
+  // 恢复的 weston 会继承本会话打开的所有 fd（包括启动器的 lock fd），
+  // 那样锁会一直被它占着，后续安装/更新全部报"另一项任务正在进行"。
+  for (int fd = 3; fd < 1024; ++fd) close(fd);
+  setenv("XDG_RUNTIME_DIR", "/var/run", 1);
+  setenv("LD_LIBRARY_PATH", "/lib32:", 1);
+  int null_fd = open("/dev/null", O_RDWR);
+  if (null_fd >= 0) {
+    dup2(null_fd, 0); dup2(null_fd, 1); dup2(null_fd, 2);
+    if (null_fd > 2) close(null_fd);
+  }
+  execl("/usr/bin/weston", "weston", "--debug", "-B=drm-backend.so", "--idle-time=0", (char*)nullptr);
+  _exit(127);
+}
+
+// 侧边音量键：读固件音量后按 5 的步长调整，并交给 board 音量脚本落地
+// （脚本同时同步桌面 PipeWire 音量，固件音量只影响原厂应用）。
+int read_speaker_volume() {
+  FILE* pipe = popen("/usr/bin/sys_config spk_volume 2>/dev/null", "r");
+  if (!pipe) return -1;
+  int value = -1;
+  if (std::fscanf(pipe, "%d", &value) != 1) value = -1;
+  pclose(pipe);
+  return (value >= 0 && value <= 100) ? value : -1;
+}
+
+void set_speaker_volume(const char* assets, int value) {
+  if (!assets || !*assets) return;
+  const std::string script = std::string(assets) + "/pen-system-volume.sh";
+  if (access(script.c_str(), X_OK)) return;
+  pid_t child = fork();
+  if (child != 0) return;
+  // 会话内固件音量会和 ALSA 混音器互相覆盖，导致按键后数值来回跳；
+  // 这里只改桌面音量，退出会话时再由 run-denial.sh 写回固件。
+  setenv("DENIAL_VOLUME_PULSE_ONLY", "1", 1);
+  const std::string level = std::to_string(value);
+  execl("/bin/sh", "sh", script.c_str(), "set", level.c_str(), (char*)nullptr);
+  _exit(127);
+}
+
+// 固件音量是异步写入的（hal-audio 约 2 秒），这里用本地缓存做步进，
+// 否则快速连按时每次都会读到旧值，表现为"按了但加不上去"。
+int read_desktop_volume(const char* assets) {
+  if (!assets || !*assets) return -1;
+  const std::string script = std::string(assets) + "/pen-system-volume.sh get-desktop";
+  FILE* pipe = popen(script.c_str(), "r");
+  if (!pipe) return -1;
+  int value = -1;
+  if (std::fscanf(pipe, "%d", &value) != 1) value = -1;
+  pclose(pipe);
+  return (value >= 0 && value <= 100) ? value : -1;
+}
+
+void adjust_speaker_volume(const char* assets, int delta, int& cached) {
+  // 触屏或设置里调过音量时，缓存是旧的；以桌面音量为准做步进
+  const int desktop = read_desktop_volume(assets);
+  if (desktop >= 0) cached = desktop;
+  if (cached < 0) cached = delta > 0 ? 0 : 100;
+  int next = cached + delta;
+  if (next < 0) next = 0;
+  if (next > 100) next = 100;
+  if (next == cached) return;
+  const int previous = cached;
+  cached = next;
+  set_speaker_volume(assets, next);
+  std::fprintf(stderr, "DENIAL_VOLUME %d -> %d\n", previous, next);
+}
+
 bool wait_dead(const Process& p, int timeout_ms) {
   long long deadline = now_ms() + timeout_ms;
   while (alive(p) && now_ms() < deadline) usleep(20000);
@@ -226,7 +338,7 @@ void recover_bluetooth(const std::string& runner_script, const std::string& jour
 
 
 void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
-             Process firmware_idle,
+             Process firmware_idle, Process weston,
              const HynitronPanel& panel, int brightness, int lock_fd,
              const std::string& runner_script, const std::string& bluetooth_journal) {
   setsid();
@@ -255,6 +367,10 @@ void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
     send_signal(wrapper, SIGCONT);
   }
   if (stopped(guardian)) send_signal(guardian, SIGCONT);
+  if (weston.pid > 1 && !alive(weston)) {
+    restart_weston();
+    std::fprintf(stderr, "DENIAL_DISPLAY_OWNER restored\n");
+  }
   screen_restore(panel.backlight, brightness);
   restore_firmware_idle(firmware_idle);
   // Only the stock display owner maintains .screen_state. Denial uses KMS.
@@ -273,7 +389,7 @@ int main(int argc, char** argv) {
   struct utsname machine = {};
   if (uname(&machine) || std::strcmp(machine.machine, "aarch64") ||
       std::strcmp(machine.release, "5.10.160") || geteuid() != 0 ||
-      read_file("/proc/device-tree/compatible").find("rockchip,rk3562-orange") == std::string::npos) {
+      !board_supported()) {
     std::fprintf(stderr, "DENIAL_SESSION_FATAL unsupported device\n");
     return 92;
   }
@@ -291,6 +407,8 @@ int main(int argc, char** argv) {
     return 93;
   }
   const Process firmware_idle = firmware_idle_process();
+  const Process weston = weston_process();
+  int speaker_volume = read_speaker_volume();
   int lock_fd = open("/tmp/flutter-standalone.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB)) {
     std::fprintf(stderr, "DENIAL_SESSION_FATAL display_lock errno=%d exit=94\n", errno);
@@ -299,11 +417,17 @@ int main(int argc, char** argv) {
   const char* home_path = std::getenv("DENIAL_HOME_DEVICE");
   const char* power_path = std::getenv("DENIAL_POWER_DEVICE");
   int home = home_path ? key_device(home_path, nullptr, KEY_HOME)
-                       : key_device("/dev/input/by-path/adc-keys", "adc-keys", KEY_HOME);
+                       : key_device(first_present({"/dev/input/by-path/adc-keys",
+                                                   "/dev/input/by-path/platform-adc-keys-event"}),
+                                    "adc-keys", KEY_HOME);
   int power = power_path ? key_device(power_path, nullptr, KEY_POWER)
-                         : key_device("/dev/input/by-path/rk805-pwrkey", "rk805 pwrkey", KEY_POWER);
+                         : key_device(first_present({"/dev/input/by-path/rk805-pwrkey",
+                                                     "/dev/input/by-path/platform-ff200000.i2c-platform-rk805-pwrkey-event"}),
+                                      "rk805 pwrkey", KEY_POWER);
   const std::string backlight = backlight_path();
-  const HynitronPanel panel{"/dev/input/by-path/hyn_ts", "/sys/kernel/touchscreen/tp_suspend",
+  const std::string touch = first_present({"/dev/input/by-path/hyn_ts",
+                                           "/dev/input/by-path/platform-ffa00000.i2c-event"});
+  const HynitronPanel panel{touch, "/sys/kernel/touchscreen/tp_suspend",
                             "/sys/class/drm/card0-DSI-1/dpms", backlight};
   int brightness = backlight.empty() ? 0 :
       std::atoi(read_file(backlight + "/brightness").c_str());
@@ -335,7 +459,7 @@ int main(int argc, char** argv) {
     close(recovery_pipe[1]);
     close(home);
     close(power);
-    recover(recovery_pipe[0], miniapp, wrapper, guardian, firmware_idle, panel, brightness, lock_fd,
+    recover(recovery_pipe[0], miniapp, wrapper, guardian, firmware_idle, weston, panel, brightness, lock_fd,
             argc > 2 ? argv[2] : "", bluetooth_journal);
   }
   close(recovery_pipe[0]);
@@ -353,6 +477,12 @@ int main(int argc, char** argv) {
   if (runner_pid == 0) {
     close(power_pipe[1]);
     if (fcntl(power_pipe[0], F_SETFD, 0) < 0) _exit(126);
+    // 会话子进程会继续派生 gnome-keyring 等常驻进程；它们若继承了启动器的
+    // 锁 fd，就会把 launch.lock 永久占住（表现为"有另一项任务正在进行"）。
+    // 只保留传给 runner 的 power fd，其余全部关掉。
+    for (int fd = 3; fd < 1024; ++fd) {
+      if (fd != power_pipe[0]) close(fd);
+    }
     const std::string power_fd = std::to_string(power_pipe[0]);
     setenv("DENIAL_PEN_POWER_FD", power_fd.c_str(), 1);
     setpgid(0, 0);
@@ -397,6 +527,9 @@ int main(int argc, char** argv) {
           ioctl(home, EVIOCGRAB, 1) || ioctl(power, EVIOCGRAB, 1) ||
           !pause_process(guardian) || !pause_process(wrapper) ||
           (firmware_idle.pid > 1 && !pause_process(firmware_idle)) ||
+          (weston.pid > 1 &&
+           (send_signal(weston, SIGTERM), !wait_dead(weston, 2000)) &&
+           (send_signal(weston, SIGKILL), !wait_dead(weston, 1000))) ||
           !send_signal(miniapp, SIGTERM)) break;
       if (!wait_dead(miniapp, 3000)) {
         send_signal(miniapp, SIGKILL);
@@ -411,6 +544,9 @@ int main(int argc, char** argv) {
       if (firmware_idle.pid > 1)
         std::fprintf(stderr, "DENIAL_FIRMWARE_IDLE paused pid=%d; compositor owns display power\n",
                      firmware_idle.pid);
+      if (weston.pid > 1)
+        std::fprintf(stderr, "DENIAL_DISPLAY_OWNER stopped pid=%d; compositor owns DRM master\n",
+                     weston.pid);
     }
     if (!active && now_ms() > deadline) {
       reason = "startup_timeout";
@@ -449,6 +585,11 @@ int main(int argc, char** argv) {
           std::fprintf(stderr, "DENIAL_SESSION_HOME\n");
           reason = "home_key";
           stopping = 1;
+        } else if (active && input.fd == home && event.type == EV_KEY &&
+                   (event.code == KEY_VOLUMEUP || event.code == KEY_VOLUMEDOWN) &&
+                   event.value == 1) {
+          adjust_speaker_volume(argc > 3 ? argv[3] : "", event.code == KEY_VOLUMEUP ? 5 : -5,
+                                speaker_volume);
         } else if (active && input.fd == power && event.type == EV_KEY &&
                    event.code == KEY_POWER && (event.value == 0 || event.value == 1)) {
           const unsigned char key = static_cast<unsigned char>(event.value);
