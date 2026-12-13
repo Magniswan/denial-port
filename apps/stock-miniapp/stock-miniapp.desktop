@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=原厂桌面（测试版）
+Name[zh_CN]=原厂桌面（测试版）
+Exec=denial-app-stock-miniapp
+TryExec=denial-app-stock-miniapp
+Icon=pen.stock
+StartupWMClass=pen.stock
+Categories=Utility;

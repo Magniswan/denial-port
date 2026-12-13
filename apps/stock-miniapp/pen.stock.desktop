@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=原厂桌面
+Name[zh_CN]=原厂桌面
+Exec=/userdisk/denial/stock-miniapp/launch.sh
+TryExec=/userdisk/denial/stock-miniapp/launch.sh
+Icon=/userdisk/denial/stock-miniapp/stock.svg
+StartupWMClass=pen.stock
+Categories=Utility;

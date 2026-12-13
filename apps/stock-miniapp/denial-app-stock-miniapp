@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+desktop=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+exec "$desktop/opt/stock-miniapp/launch.sh" "$@"

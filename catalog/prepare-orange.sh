@@ -4,6 +4,15 @@ set -eu
 release=$1
 . "$release/device-profile.sh"
 pen_matches && [ "$pen_gpu" = orange ] || exit 92
+# Older clients also run the new release's preparation before switching.
+# A firmware change must not block unrelated updates or removal.
+stock=desktop-apps/opt/stock-miniapp/launch.sh
+if [ -x "$release/$stock" ] && [ ! -x "$2/current/$stock" ]; then
+    "$release/$stock" --check || {
+        echo '原厂桌面仅支持指定的 Orange V10 固件，请取消选择原厂桌面'
+        exit 1
+    }
+fi
 gpu=$release/gpu-runtime
 test -x "$gpu/libexec/wpe-gpu-probe" &&
     (cd "$gpu" && sha256sum -c "$release/flutter-gpu.sha256" >/dev/null) || {

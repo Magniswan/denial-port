@@ -3,5 +3,6 @@
   {"part": "piliplus", "title": "PiliPlus", "executable": "desktop-apps/opt/piliplus/piliplus"},
   {"part": "yeteasemusic", "title": "YetEaseMusic NetEase Music", "executable": "desktop-apps/opt/yeteasemusic/yetease-music"},
   {"part": "fluffychat", "title": "FluffyChat", "executable": "desktop-apps/opt/fluffychat/fluffychat"},
-  {"part": "epiphany", "title": "网页浏览器（测试版）", "executable": "desktop-apps/opt/epiphany/launch"}
+  {"part": "epiphany", "title": "网页浏览器（测试版）", "executable": "desktop-apps/opt/epiphany/launch"},
+  {"part": "stock-miniapp", "title": "原厂桌面（测试版）", "executable": "desktop-apps/opt/stock-miniapp/launch.sh"}
 ]

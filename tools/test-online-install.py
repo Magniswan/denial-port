@@ -56,6 +56,28 @@ with tempfile.TemporaryDirectory() as temp:
     probe_profile = base/"device-profile.sh"
     probe_profile.write_text(probe_profile.read_text().replace("/proc/device-tree/compatible",str(base/"compatible")))
     (base/"hardware-probe").write_text(prepare.read_text().replace('"$release/device-profile.sh"',shlex.quote(str(probe_profile))).replace('timeout -k 2 45 "$libs/ld-linux','timeout -k 2 45 '+qemu+' "$libs/ld-linux'))
+    stock_enabled = any(app["part"] == "stock-miniapp" for app in entry.get("apps", []))
+    if stock_enabled:
+        # Exercise the actual preflight with a synthetic firmware tree.
+        check = base / "check-stock"
+        firmware = base / "firmware"
+        firmware.mkdir()
+        for name, target in (("hyn_ts", "event4"), ("adc-keys", "event2")):
+            (firmware / target).touch()
+            (firmware / name).symlink_to(target)
+        (firmware / "miniapp").touch(mode=0o755)
+        (firmware / "libfalcon.so").write_bytes(b"fixture")
+        launch = (root / "apps/stock-miniapp/launch.sh").read_text()
+        import re
+        check.write_text(re.sub(r"[0-9a-f]{64}", hashlib.sha256(b"fixture").hexdigest(), launch)
+                         .replace("/proc/device-tree/compatible", str(base/"compatible"))
+                         .replace("/dev/input/by-path/", str(firmware)+"/")
+                         .replace("/dev/input/", str(firmware)+"/")
+                         .replace("/usr/lib/libfalcon.so", str(firmware/"libfalcon.so"))
+                         .replace("/usr/bin/miniapp", str(firmware/"miniapp"))
+                         .replace("/oem/YoudaoDictPen/output", str(firmware)))
+        probe = base / "hardware-probe"
+        probe.write_text(probe.read_text().replace('"$release/$stock" --check', 'sh '+shlex.quote(str(check))+' --check'))
     uname=base/"uname"
     uname.write_text('#!/bin/sh\ncase "$1" in -m) echo aarch64;; -r) echo 5.10.160;; -v) echo '+shlex.quote(entry.get("kernelBuild","test"))+';; esac\n');uname.chmod(0o755)
     entry.update(sequence=1,previous="0"*64)
@@ -312,6 +334,25 @@ else:os.execv(os.environ['TEST_PLANNER'],[os.environ['TEST_PLANNER']]+a[1:])
                 assert browser_data.read_text() == "keep"
                 release = (device / "current").resolve()
             print("PASS: separately installed browser, private EGL bridges and independent launcher", flush=True)
+        if stock_enabled:
+            if check_app_center:
+                previous = (device / "current").resolve()
+                (firmware / "libfalcon.so").write_bytes(b"wrong")
+                assert "Orange V10" in center("install", "stock-miniapp", ok=False)
+                assert (device / "current").resolve() == previous
+                (firmware / "libfalcon.so").write_bytes(b"fixture")
+                center("install", "stock-miniapp")
+                desktop = (device / "current").resolve() / "desktop-apps"
+                assert center("open", "stock-miniapp").strip() == f"DENIAL_OPEN\tstock-miniapp.desktop\t{desktop}/bin/denial-app-stock-miniapp"
+                assert (desktop / "usr/share/applications/stock-miniapp.desktop").exists()
+                assert (desktop / "opt/stock-miniapp/launch.sh").read_bytes() == (root / "apps/stock-miniapp/launch.sh").read_bytes()
+                center("remove", "stock-miniapp", offline=True)
+                assert not (device / "current/desktop-apps/opt/stock-miniapp").exists()
+                center("open", "stock-miniapp", ok=False)
+                center("install", "stock-miniapp")
+                print("PASS: stock firmware rejection, install, launch command, offline removal and reinstall", flush=True)
+            else:
+                subprocess.run(cmd+["stock-miniapp"],check=True,env=env)
         if check_app_center:
             center("install", "piliplus")
         else:
