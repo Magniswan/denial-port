@@ -168,6 +168,9 @@ void restart_weston() {
   pid_t child = fork();
   if (child != 0) return;
   setsid();
+  // 恢复的 weston 会继承本会话打开的所有 fd（包括启动器的 lock fd），
+  // 那样锁会一直被它占着，后续安装/更新全部报"另一项任务正在进行"。
+  for (int fd = 3; fd < 1024; ++fd) close(fd);
   setenv("XDG_RUNTIME_DIR", "/var/run", 1);
   setenv("LD_LIBRARY_PATH", "/lib32:", 1);
   int null_fd = open("/dev/null", O_RDWR);
