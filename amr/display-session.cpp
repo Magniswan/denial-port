@@ -144,6 +144,41 @@ void restore_firmware_idle(const Process& idle) {
   if (send_signal(idle, SIGCONT))
     std::fprintf(stderr, "DENIAL_FIRMWARE_IDLE restored pid=%d\n", idle.pid);
 }
+// 部分机型（如 melon）的系统界面由 weston 合成，它独自持有 DRM master。
+// 交接时必须真正结束 weston（SIGSTOP 不会释放 fd），退出时再按原参数拉起。
+Process weston_process() {
+  glob_t entries = {};
+  Process found;
+  if (glob("/proc/[0-9]*", 0, nullptr, &entries) == 0) {
+    for (size_t i = 0; i < entries.gl_pathc; ++i) {
+      const char* name = strrchr(entries.gl_pathv[i], '/');
+      Process candidate = process(std::atoi(name + 1));
+      if (!matches_exe(candidate, "/usr/bin/weston") ||
+          !alive(candidate) || stopped(candidate)) continue;
+      if (found.pid > 1) { found = Process{}; break; }
+      found = candidate;
+    }
+  }
+  globfree(&entries);
+  return found;
+}
+
+void restart_weston() {
+  if (access("/usr/bin/weston", X_OK)) return;
+  pid_t child = fork();
+  if (child != 0) return;
+  setsid();
+  setenv("XDG_RUNTIME_DIR", "/var/run", 1);
+  setenv("LD_LIBRARY_PATH", "/lib32:", 1);
+  int null_fd = open("/dev/null", O_RDWR);
+  if (null_fd >= 0) {
+    dup2(null_fd, 0); dup2(null_fd, 1); dup2(null_fd, 2);
+    if (null_fd > 2) close(null_fd);
+  }
+  execl("/usr/bin/weston", "weston", "--debug", "-B=drm-backend.so", "--idle-time=0", (char*)nullptr);
+  _exit(127);
+}
+
 bool wait_dead(const Process& p, int timeout_ms) {
   long long deadline = now_ms() + timeout_ms;
   while (alive(p) && now_ms() < deadline) usleep(20000);
@@ -247,7 +282,7 @@ void recover_bluetooth(const std::string& runner_script, const std::string& jour
 
 
 void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
-             Process firmware_idle,
+             Process firmware_idle, Process weston,
              const HynitronPanel& panel, int brightness, int lock_fd,
              const std::string& runner_script, const std::string& bluetooth_journal) {
   setsid();
@@ -276,6 +311,10 @@ void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
     send_signal(wrapper, SIGCONT);
   }
   if (stopped(guardian)) send_signal(guardian, SIGCONT);
+  if (weston.pid > 1 && !alive(weston)) {
+    restart_weston();
+    std::fprintf(stderr, "DENIAL_DISPLAY_OWNER restored\n");
+  }
   screen_restore(panel.backlight, brightness);
   restore_firmware_idle(firmware_idle);
   // Only the stock display owner maintains .screen_state. Denial uses KMS.
@@ -312,6 +351,7 @@ int main(int argc, char** argv) {
     return 93;
   }
   const Process firmware_idle = firmware_idle_process();
+  const Process weston = weston_process();
   int lock_fd = open("/tmp/flutter-standalone.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB)) {
     std::fprintf(stderr, "DENIAL_SESSION_FATAL display_lock errno=%d exit=94\n", errno);
@@ -362,7 +402,7 @@ int main(int argc, char** argv) {
     close(recovery_pipe[1]);
     close(home);
     close(power);
-    recover(recovery_pipe[0], miniapp, wrapper, guardian, firmware_idle, panel, brightness, lock_fd,
+    recover(recovery_pipe[0], miniapp, wrapper, guardian, firmware_idle, weston, panel, brightness, lock_fd,
             argc > 2 ? argv[2] : "", bluetooth_journal);
   }
   close(recovery_pipe[0]);
@@ -424,6 +464,9 @@ int main(int argc, char** argv) {
           ioctl(home, EVIOCGRAB, 1) || ioctl(power, EVIOCGRAB, 1) ||
           !pause_process(guardian) || !pause_process(wrapper) ||
           (firmware_idle.pid > 1 && !pause_process(firmware_idle)) ||
+          (weston.pid > 1 &&
+           (send_signal(weston, SIGTERM), !wait_dead(weston, 2000)) &&
+           (send_signal(weston, SIGKILL), !wait_dead(weston, 1000))) ||
           !send_signal(miniapp, SIGTERM)) break;
       if (!wait_dead(miniapp, 3000)) {
         send_signal(miniapp, SIGKILL);
@@ -438,6 +481,9 @@ int main(int argc, char** argv) {
       if (firmware_idle.pid > 1)
         std::fprintf(stderr, "DENIAL_FIRMWARE_IDLE paused pid=%d; compositor owns display power\n",
                      firmware_idle.pid);
+      if (weston.pid > 1)
+        std::fprintf(stderr, "DENIAL_DISPLAY_OWNER stopped pid=%d; compositor owns DRM master\n",
+                     weston.pid);
     }
     if (!active && now_ms() > deadline) {
       reason = "startup_timeout";
