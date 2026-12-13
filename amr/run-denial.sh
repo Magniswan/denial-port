@@ -309,8 +309,9 @@ bluetooth_journal=${DENIAL_SESSION_RELEASED%/*}/bluetooth
 prepare_bluetooth "$bluetooth_journal"
 diagnostic_stage audio_setup
 if [ -x "$assets/bluetooth-audio/bin/pipewire" ]; then
-    suspend_stock_bluetooth_audio "$bluetooth_journal.bluealsa"
-    start_pipewire
+    suspend_stock_bluetooth_audio "$bluetooth_journal.bluealsa" ||
+        echo 'DENIAL_AUDIO stock Bluetooth audio left as is' >&2
+    start_pipewire || echo 'DENIAL_AUDIO PipeWire unavailable; desktop starts without it' >&2
 else
     start_audio
 fi
