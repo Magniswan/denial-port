@@ -37,6 +37,10 @@ find_wifi() {
         for socket in "$control"/"${DENIAL_WIFI_INTERFACE:-}"*; do
             [ -S "$socket" ] || continue
             iface=${socket##*/}
+            # P2P 管理接口（p2p-dev-*）也响应 PING，但它不是站点接口，
+            # 选中它会让扫描和连接全部落空。只接受真实存在的网络接口。
+            case "$iface" in p2p-*|'') continue ;; esac
+            [ -e "/sys/class/net/$iface" ] || continue
             [ -z "${DENIAL_WIFI_INTERFACE:-}" ] || [ "$iface" = "$DENIAL_WIFI_INTERFACE" ] || continue
             if [ "$(wifi_client ping 2>/dev/null)" = PONG ]; then return 0; fi
         done
