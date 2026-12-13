@@ -9,18 +9,27 @@ curve=$(dirname "$0")/pen-speaker-volume.tsv
 last=${XDG_STATE_HOME:-/userdisk/denial/.local/state}/denial/last-speaker-volume
 pending=${last%/*}/pending-speaker-volume
 lockfile=${last%/*}/speaker-volume.lock
-# 桌面会话的播放走 PipeWire，这一步只要十几毫秒，先做让音量条立刻出现。
-sync_pulse() {
+# 会话里可能有多个 sink（扬声器 + 蓝牙），要调正在播放的那个。
+pulse_target() {
     for socket in /userdisk/denial/run/pipewire.*/pulse/native; do
         [ -S "$socket" ] || continue
-        sink=$(PULSE_SERVER="unix:$socket" timeout -k 1 2 pactl list short sinks 2>/dev/null |
-            awk 'NR == 1 { print $2 }')
-        [ -n "$sink" ] || sink=@DEFAULT_SINK@
-        PULSE_SERVER="unix:$socket" timeout -k 1 2 pactl set-sink-volume "$sink" "$1%" >/dev/null 2>&1 ||
-            continue
+        line=$(PULSE_SERVER="unix:$socket" timeout -k 1 2 pactl list short sinks 2>/dev/null |
+            awk '$5 == "RUNNING" { print; exit }')
+        [ -n "$line" ] || line=$(PULSE_SERVER="unix:$socket" timeout -k 1 2 pactl list short sinks 2>/dev/null | head -1)
+        sink=$(printf '%s\n' "$line" | awk '{ print $2 }')
+        [ -n "$sink" ] || continue
+        printf '%s %s\n' "$socket" "$sink"
         return 0
     done
     return 1
+}
+
+# 桌面会话的播放走 PipeWire，这一步只要十几毫秒，先做让音量条立刻出现。
+sync_pulse() {
+    target=$(pulse_target) || return 1
+    socket=${target%% *}
+    sink=${target#* }
+    PULSE_SERVER="unix:$socket" timeout -k 1 2 pactl set-sink-volume "$sink" "$1%" >/dev/null 2>&1
 }
 
 # 固件音量在这块固件上要经过 hal-audio，实测约 2 秒。放到后台串行处理，
@@ -67,6 +76,10 @@ write_level() {
         [ "$raw" -le 255 ] || exit 65
         timeout -k 1 2 "$mixer" -c 0 cset numid=49 "$raw,$raw" >/dev/null
         timeout -k 1 2 "$sysconfig" spk_volume "$value" >/dev/null
+    elif [ "${DENIAL_VOLUME_PULSE_ONLY:-0}" = 1 ]; then
+        # 会话进行中只改桌面音量：固件音量会和 ALSA 混音器互相覆盖，
+        # 表现为按键后数值来回跳。退出会话时再统一同步。
+        printf '%s\n' "$value" >"$last.next" && mv -f "$last.next" "$last" || :
     else
         queue_firmware "$value"
     fi
@@ -77,23 +90,26 @@ write_level() {
     fi
     read_level
 }
-# 读桌面会话当前音量（PipeWire sink），触屏/设置里调过之后按键要用它做基准
+# 读桌面会话当前音量（正在播放的 sink），触屏/设置里调过之后按键要用它做基准
 read_desktop_level() {
-    for socket in /userdisk/denial/run/pipewire.*/pulse/native; do
-        [ -S "$socket" ] || continue
-        level=$(PULSE_SERVER="unix:$socket" timeout -k 1 2 pactl list sinks 2>/dev/null |
-            sed -n 's/.*Volume:[^%]*\([0-9][0-9]*\)%.*/\1/p' | head -1)
-        case "$level" in ''|*[!0-9]*) continue ;; esac
-        [ "$level" -le 100 ] || continue
-        printf '%s\n' "$level"
-        return 0
-    done
-    return 1
+    target=$(pulse_target) || return 1
+    socket=${target%% *}
+    sink=${target#* }
+    level=$(PULSE_SERVER="unix:$socket" timeout -k 1 2 pactl list sinks 2>/dev/null |
+        awk -v sink="$sink" '$1 == "Name:" && $2 == sink { found = 1 }
+            found && /Volume:/ { if (match($0, /[0-9]+%/)) { print substr($0, RSTART, RLENGTH - 1); exit } }')
+    case "$level" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$level" -le 100 ] || return 1
+    printf '%s\n' "$level"
 }
 
 case "${1:-}" in
     get) read_level ;;
     get-desktop) read_desktop_level ;;
+    sync-firmware)
+        value=$(cat "$last" 2>/dev/null) || exit 0
+        case "$value" in ''|*[!0-9]*) exit 0 ;; esac
+        queue_firmware "$value" ;;
     set) [ "$#" = 2 ] || exit 64; write_level "$2" ;;
     toggle)
         current=$(read_level)

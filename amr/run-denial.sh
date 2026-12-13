@@ -343,4 +343,6 @@ compositor_status=0
 "$loader" --inhibit-cache --preload "$preload" --library-path "$library_path" \
     "$denial" --device "$card" --wayland --no-xwayland --no-polkit-agent \
     --flutter-bundle "$bundle" "$@" || compositor_status=$?
+# 会话内只调了桌面音量，退出时把最终值写回固件，原厂应用才能延续
+"$assets/pen-system-volume.sh" sync-firmware >/dev/null 2>&1 || :
 exit "$compositor_status"

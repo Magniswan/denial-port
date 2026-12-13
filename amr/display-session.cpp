@@ -199,6 +199,9 @@ void set_speaker_volume(const char* assets, int value) {
   if (access(script.c_str(), X_OK)) return;
   pid_t child = fork();
   if (child != 0) return;
+  // 会话内固件音量会和 ALSA 混音器互相覆盖，导致按键后数值来回跳；
+  // 这里只改桌面音量，退出会话时再由 run-denial.sh 写回固件。
+  setenv("DENIAL_VOLUME_PULSE_ONLY", "1", 1);
   const std::string level = std::to_string(value);
   execl("/bin/sh", "sh", script.c_str(), "set", level.c_str(), (char*)nullptr);
   _exit(127);
