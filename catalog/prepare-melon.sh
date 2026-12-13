@@ -12,7 +12,8 @@ test "$(uname -m)" = aarch64 && test "$(uname -r)" = 5.10.160 &&
 # 用户已有的 hardware.conf 不覆盖，方便自行调整缩放或方向。
 root=${2:-}
 if [ -n "$root" ] && [ ! -e "$root/hardware.conf" ]; then
-    printf 'DENIAL_PANEL_ORIENTATION=landscape\n' >"$root/hardware.conf"
+    # 真机实测：90° 才是与原厂界面一致的横向布局，270° 会上下颠倒
+    printf 'DENIAL_PANEL_ORIENTATION=90\n' >"$root/hardware.conf"
 fi
 gpu=$release/gpu-runtime
 test -x "$gpu/libexec/wpe-gpu-probe" &&
