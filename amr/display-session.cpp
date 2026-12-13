@@ -204,15 +204,18 @@ void set_speaker_volume(const char* assets, int value) {
   _exit(127);
 }
 
-void adjust_speaker_volume(const char* assets, int delta) {
-  int current = read_speaker_volume();
-  if (current < 0) current = delta > 0 ? 0 : 100;
-  int next = current + delta;
+// 固件音量是异步写入的（hal-audio 约 2 秒），这里用本地缓存做步进，
+// 否则快速连按时每次都会读到旧值，表现为"按了但加不上去"。
+void adjust_speaker_volume(const char* assets, int delta, int& cached) {
+  if (cached < 0) cached = delta > 0 ? 0 : 100;
+  int next = cached + delta;
   if (next < 0) next = 0;
   if (next > 100) next = 100;
-  if (next == current) return;
+  if (next == cached) return;
+  const int previous = cached;
+  cached = next;
   set_speaker_volume(assets, next);
-  std::fprintf(stderr, "DENIAL_VOLUME %d -> %d\n", current, next);
+  std::fprintf(stderr, "DENIAL_VOLUME %d -> %d\n", previous, next);
 }
 
 bool wait_dead(const Process& p, int timeout_ms) {
@@ -388,6 +391,7 @@ int main(int argc, char** argv) {
   }
   const Process firmware_idle = firmware_idle_process();
   const Process weston = weston_process();
+  int speaker_volume = read_speaker_volume();
   int lock_fd = open("/tmp/flutter-standalone.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB)) {
     std::fprintf(stderr, "DENIAL_SESSION_FATAL display_lock errno=%d exit=94\n", errno);
@@ -561,7 +565,8 @@ int main(int argc, char** argv) {
         } else if (active && input.fd == home && event.type == EV_KEY &&
                    (event.code == KEY_VOLUMEUP || event.code == KEY_VOLUMEDOWN) &&
                    event.value == 1) {
-          adjust_speaker_volume(argc > 3 ? argv[3] : "", event.code == KEY_VOLUMEUP ? 5 : -5);
+          adjust_speaker_volume(argc > 3 ? argv[3] : "", event.code == KEY_VOLUMEUP ? 5 : -5,
+                                speaker_volume);
         } else if (active && input.fd == power && event.type == EV_KEY &&
                    event.code == KEY_POWER && (event.value == 0 || event.value == 1)) {
           const unsigned char key = static_cast<unsigned char>(event.value);
