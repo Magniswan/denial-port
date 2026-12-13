@@ -178,8 +178,21 @@ export DENIAL_COMPOSITOR_BINARY=$assets/denial-command.sh
 export DENIAL_PORT_COMPOSITOR=$denial DENIAL_PORT_LOADER=$loader DENIAL_PORT_LIBRARY_PATH=$library_path
 export DENIAL_PEN_SYSTEM_HELPER=$assets/pen-system.sh
 chmod 700 "$DENIAL_COMPOSITOR_BINARY"
-if [ ! -e "$XDG_DATA_HOME/fonts" ]; then
-    ln -s "$runtime/share/fonts" "$XDG_DATA_HOME/fonts"
+# The launcher resolves current before starting us. Keep persistent font links
+# usable when a later update or app change prunes that physical release.
+font_link=$XDG_DATA_HOME/fonts
+font_target=$runtime/share/fonts
+if [ "$(readlink -f "$state/current" 2>/dev/null || :)" = "$assets" ]; then
+    font_target=$state/current/runtime/share/fonts
+fi
+if [ -L "$font_link" ]; then
+    # A dangling symlink fails -e but still occupies the name. Only migrate
+    # links created by older Denial releases, leaving custom links untouched.
+    case "$(readlink "$font_link")" in
+        "$state"/releases/*/runtime/share/fonts) ln -sfn "$font_target" "$font_link" ;;
+    esac
+elif [ ! -e "$font_link" ]; then
+    ln -s "$font_target" "$font_link"
 fi
 export XKB_CONFIG_ROOT=$system/usr/share/X11/xkb
 export FONTCONFIG_FILE=$assets/fonts.conf

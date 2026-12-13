@@ -73,6 +73,48 @@ with tempfile.TemporaryDirectory() as temporary:
     assert (legacy / "data/notes.txt").exists()
     assert (root / "data/fonts").readlink() == root / "current/runtime/share/fonts"
     assert not (base / "trace").exists()
+
+    # Run the real session storage setup without entering DRM or starting the compositor.
+    runner = source.with_name("run-denial.sh").read_text()
+    storage = runner[runner.index("export HOME=$persist"):runner.index("export XKB_CONFIG_ROOT=")]
+
+    def setup_storage(release, persist=root):
+        write(release / "denial-command.sh", "#!/bin/sh\n")
+        subprocess.run(["sh", "-euc", storage], check=True, stdout=subprocess.DEVNULL, env=dict(
+            env, state=str(root), persist=str(persist), runtime=str(release / "runtime"),
+            assets=str(release), denial="", loader="", library_path="", DENIAL_USE_STOCK_SHELL="1"))
+
+    fonts = root / "data/fonts"
+    stable = root / "current/runtime/share/fonts"
+    write(first / "runtime/share/fonts/font", "first")
+    fonts.unlink()
+    setup_storage(first)
+    assert fonts.readlink() == stable
+    second = root / "releases/online-next"
+    write(second / "runtime/share/fonts/font", "second")
+    (root / "current").unlink()
+    (root / "current").symlink_to(second)
+    assert (fonts / "font").read_text() == "second"
+    for old in (first, root / "releases/online-pruned"):
+        fonts.unlink()
+        fonts.symlink_to(old / "runtime/share/fonts")
+        setup_storage(second)
+        setup_storage(second)
+        assert fonts.readlink() == stable and (fonts / "font").read_text() == "second"
+    (root / "current").unlink()
+    (root / "current").symlink_to(first)
+    custom = base / "custom"
+    personal = custom / "data/fonts"
+    write(personal / "own", "keep")
+    setup_storage(first, custom)
+    assert (personal / "own").read_text() == "keep" and not personal.is_symlink()
+    personal.rename(custom / "personal")
+    for target in (custom / "personal", custom / "unmounted"):
+        personal.symlink_to(target)
+        setup_storage(first, custom)
+        assert personal.readlink() == target
+        personal.unlink()
+
     write(root / "data/notes.txt", "edited after migration\n")
     run()
     assert (root / "current").resolve() == first
@@ -106,4 +148,4 @@ with tempfile.TemporaryDirectory() as temporary:
     (root / "use-installed-release").unlink()
     write(base / "compatible", "wrong,device\n")
     run(result=92)
-    print("Passed: migration, repeat install, independent startup, incompatible AOT, corrupt payload, directory mode, device mismatch")
+    print("Passed: migration, font link recovery, repeat install, independent startup, incompatible AOT, corrupt payload, directory mode, device mismatch")
