@@ -8,6 +8,12 @@ set -eu
 release=$1
 test "$(uname -m)" = aarch64 && test "$(uname -r)" = 5.10.160 &&
     tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq rockchip,rk3562-melon-v10 || exit 92
+# 可见区是 266x960 的窄条，竖屏渲染字号过小；与原厂界面一致默认横屏。
+# 用户已有的 hardware.conf 不覆盖，方便自行调整缩放或方向。
+root=${2:-}
+if [ -n "$root" ] && [ ! -e "$root/hardware.conf" ]; then
+    printf 'DENIAL_PANEL_ORIENTATION=landscape\n' >"$root/hardware.conf"
+fi
 gpu=$release/gpu-runtime
 test -x "$gpu/libexec/wpe-gpu-probe" &&
     (cd "$gpu" && sha256sum -c "$release/flutter-gpu.sha256" >/dev/null) || {
