@@ -55,10 +55,10 @@
           <div v-if="available" class="rotation">
             <text class="summary">屏幕方向（退出桌面后重新进入生效）</text>
             <div :class="compact ? 'actions column' : 'actions'">
-              <div v-for="option in rotationOptions" :key="option.value" class="button secondary"
-                   @click="setRotation(option.value)">
-                <text class="secondary-text">{{ rotation === option.value ? '✓ ' : '' }}{{ option.label }}</text>
-              </div>
+              <div class="button secondary" @click="setRotation('90')"><text class="secondary-text">{{ rotation === '90' ? '✓ ' : '' }}横屏 90°</text></div>
+              <div class="button secondary" @click="setRotation('270')"><text class="secondary-text">{{ rotation === '270' ? '✓ ' : '' }}横屏 270°</text></div>
+              <div class="button secondary" @click="setRotation('portrait')"><text class="secondary-text">{{ rotation === 'portrait' ? '✓ ' : '' }}竖屏</text></div>
+              <div class="button secondary" @click="setRotation('firmware')"><text class="secondary-text">{{ rotation === 'firmware' ? '✓ ' : '' }}跟随固件</text></div>
             </div>
           </div>
           <div :class="compact ? 'actions column' : 'actions'">
