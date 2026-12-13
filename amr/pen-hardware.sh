@@ -24,6 +24,13 @@ message() {
     dialog --title="$1" --text-info --wrap --button='关闭:0' || :
 }
 
+# wpa_cli 会把非 ASCII 的 SSID 转义成 \xNN，显示前还原成正常字符
+unescape_wifi() {
+    while IFS= read -r line; do
+        printf '%b\n' "$line"
+    done
+}
+
 wifi_client() {
     if command -v wpa_cli >/dev/null 2>&1; then
         wpa_cli -p "$control" -i "$iface" "$@"
@@ -112,10 +119,30 @@ wifi() {
         case "$choice" in
             2)
                 if [ "$(wifi_client scan)" = OK ]; then sleep 4; fi
-                wifi_client scan_results | awk -F '\t' 'NR > 1 && NF >= 5 { print $5 "  " $3 " dBm" }' | message '附近网络'
+                # 只显示本次扫描收到的网络：按 SSID 去重取最强信号，跳过隐藏网络
+                wifi_client scan_results | awk -F '\t' '
+                    NR > 1 && NF >= 5 && $5 != "" {
+                        level = $3 + 0
+                        if (!($5 in best) || level > best[$5]) best[$5] = level
+                    }
+                    END { for (ssid in best) printf "%s\t%s\n", ssid, best[ssid] }' |
+                    sort -t '	' -k2 -n -r |
+                    awk -F '\t' '{ printf "%s  %s dBm\n", $1, $2 }' |
+                    unescape_wifi | message '附近网络'
                 ;;
             3)
-                id=$(wifi_client list_networks | awk -F '\t' 'NR > 1 && $1 ~ /^[0-9]+$/ { print $1; print $2; print $4 }' | \
+                # 只列出当前连接的和本次扫描范围内的已保存网络，不铺全部历史
+                in_range=$(wifi_client scan_results | awk -F '\t' 'NR > 1 && NF >= 5 && $5 != "" { print $5 }')
+                current_ssid=$(wifi_client status | sed -n 's/^ssid=//p')
+                export DENIAL_WIFI_IN_RANGE="$in_range" DENIAL_WIFI_CURRENT="$current_ssid"
+                id=$(wifi_client list_networks | awk -F '\t' '
+                    BEGIN {
+                        n = split(ENVIRON["DENIAL_WIFI_IN_RANGE"], live, "\n")
+                        for (i = 1; i <= n; ++i) if (live[i] != "") seen[live[i]] = 1
+                        cur = ENVIRON["DENIAL_WIFI_CURRENT"]
+                    }
+                    NR > 1 && $1 ~ /^[0-9]+$/ && ($2 == cur || ($2 in seen)) { print $1; print $2; print $4 }' | \
+                    unescape_wifi | \
                     dialog --list --title='已保存的 Wi-Fi' --column=ID --column=SSID --column=状态 --print-column=1 \
                         --separator='' --button='连接:0' --button='返回:1') || continue
                 case "$id" in
