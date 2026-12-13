@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 
+from check_device import check_device
 from server import resolve, verify_chain, store_report
 import sqlite3
 from profile_catalog import load_catalog, release_header
@@ -119,6 +120,20 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(resolve([first,second],query)[0],409)
         query["kernel"]=["6.1"]
         self.assertEqual(resolve([first,second],query),(200,second))
+
+    def test_check_device_with_board_and_soc(self):
+        profiles, apps = load_catalog()
+        board = dict(profiles["rk3562-orange-v10"], profile="alpha", compatible="vendor,alpha")
+        local = {"alpha": board}
+        identity = (board["arch"], board["kernel"], ["vendor,alpha", "vendor,soc"])
+        self.assertEqual(check_device(local, apps, *identity, "alpha"), board)
+        with self.assertRaisesRegex(ValueError, "beta.*alpha"):
+            check_device(local, apps, *identity, "beta")
+        with self.assertRaisesRegex(ValueError, "无匹配"):
+            check_device(local, apps, board["arch"], "other", identity[2])
+        local["generic"] = dict(board, profile="generic", compatible="vendor,soc")
+        with self.assertRaisesRegex(ValueError, "alpha.*generic"):
+            check_device(local, apps, *identity, "alpha")
 
     def test_chain_and_tamper(self):
         with tempfile.TemporaryDirectory() as tmp:

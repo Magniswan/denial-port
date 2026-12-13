@@ -1,5 +1,7 @@
 # 设备适配进度
 
+新增板型或固件请先看[适配规范](docs/device-porting.md)，复制[验收记录模板](docs/device-record.md)。在下表登记板型、固件、profile 或待识别状态，链接记录，分开写仓库配置、线上版本和真机结论。下方历史结果仅对应记录当时的版本。
+
 截至 2026-12-09，设备目录收录一个板型。版本取自仓库内的发布配置。表中每项实测只适用于写明的固件、功能和版本。 [设备配置](catalog/profiles/) · [启动器版本](amr/package.json) · [历次适配记录](docs/port-history.md)
 
 0.1.46 蓝牙音频更新中，基础程序包内置 PipeWire / WirePlumber 和 AAC / LDAC 插件。新装、0.1.45 升级到 0.1.46、应用中心和离线修复已通过 QEMU 安装测试。连接的 Orange 笔上保留本地 PipeWire AAC 会话，已验证默认耳机输出及退出重连；短促颤音是否消失仍待用户确认。[蓝牙接入与验证范围](docs/bluetooth-audio.md)

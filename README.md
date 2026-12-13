@@ -12,7 +12,8 @@ Falcon 启动器负责安装、修复和进入本地 Denial 桌面。桌面内�
 | 变更安装、恢复、按需下载 | `amr/install-online.sh`、`amr/downloader/` |
 | 注册应用、选择设备可用应用 | [应用索引](catalog/apps.json)、[设备配置](catalog/profiles/) |
 | 查看各机型已验证的能力和待测项 | [设备适配进度](DEVICE_STATUS.md) |
-| 添加设备并复用已有产物 | [设备和增量组包指南](docs/device-releases.md) |
+| 接入新设备或适配新固件 | [新设备适配规范](docs/device-porting.md)、[验收记录模板](docs/device-record.md)、[本地匹配检查](catalog/check_device.py) |
+| 复用已有产物、组包和发布 | [设备和增量组包指南](docs/device-releases.md) |
 | 开发或移植桌面应用 | [应用移植指南](docs/app-porting.md)、[详细案例](.agents/skills/denial-app-port/SKILL.md) |
 | 提交代码、文档或真机结果 | [贡献指南](CONTRIBUTING.md) |
 | 排查既有 Orange 硬件、PiliPlus、键盘或音频适配 | [移植历史与实测记录](docs/port-history.md) |

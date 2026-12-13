@@ -17,4 +17,4 @@
 2. 按 PR 描述复跑与变更有关的检查。设备/目录检查用 `python3 catalog/test_catalog.py`，分包检查用 `python3 tools/test-compose-release.py`，Falcon 管理器逻辑用 `node tools/test-launcher.mjs`。缺少环境时在评审里记下受影响的具体操作。
 3. 记录验证版本和证据；需要后续上笔验证的条目链接到进度表或 issue。涉及分包发布时，在 PR 关联实际发布的 profile 和版本，方便定位用户反馈。
 
-设备接入步骤见[设备指南](docs/device-releases.md)，应用提交内容见[开发与移植指南](docs/app-porting.md)。
+新增板型或固件按[新设备适配规范](docs/device-porting.md)执行，在 PR 附上[验收记录](docs/device-record.md)或链接。涉及分包见[组包与发布](docs/device-releases.md)，应用提交内容见[开发与移植指南](docs/app-porting.md)。
