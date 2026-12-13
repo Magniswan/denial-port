@@ -33,6 +33,7 @@ END {
     output_rotation = rotation
     if (orientation == "portrait") output_rotation = width <= height ? 0 : 90
     else if (orientation == "landscape") output_rotation = width <= height ? 270 : 0
+    else if (orientation ~ /^(0|90|180|270)$/) output_rotation = orientation + 0
     else if (orientation != "" && orientation != "firmware") exit 6
     printf "%d,%d,%d,%d,%d\n", x, y, width, height, output_rotation
     if (("tp_direction" in screen) && rotation == screen["tp_direction"] &&
