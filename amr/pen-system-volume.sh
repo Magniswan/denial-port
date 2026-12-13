@@ -76,7 +76,9 @@ write_level() {
         [ "$raw" -le 255 ] || exit 65
         timeout -k 1 2 "$mixer" -c 0 cset numid=49 "$raw,$raw" >/dev/null
         timeout -k 1 2 "$sysconfig" spk_volume "$value" >/dev/null
-    elif [ "${DENIAL_VOLUME_PULSE_ONLY:-0}" = 1 ]; then
+    elif [ "${DENIAL_VOLUME_PULSE_ONLY:-}" = 1 ] ||
+         { [ -z "${DENIAL_VOLUME_PULSE_ONLY:-}" ] &&
+           [ -n "$(ls -d /userdisk/denial/run/pipewire.*/pulse/native 2>/dev/null | head -1)" ]; }; then
         # 会话进行中只改桌面音量：固件音量会和 ALSA 混音器互相覆盖，
         # 表现为按键后数值来回跳。退出会话时再统一同步。
         printf '%s\n' "$value" >"$last.next" && mv -f "$last.next" "$last" || :
