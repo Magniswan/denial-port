@@ -474,6 +474,12 @@ int main(int argc, char** argv) {
   if (runner_pid == 0) {
     close(power_pipe[1]);
     if (fcntl(power_pipe[0], F_SETFD, 0) < 0) _exit(126);
+    // 会话子进程会继续派生 gnome-keyring 等常驻进程；它们若继承了启动器的
+    // 锁 fd，就会把 launch.lock 永久占住（表现为"有另一项任务正在进行"）。
+    // 只保留传给 runner 的 power fd，其余全部关掉。
+    for (int fd = 3; fd < 1024; ++fd) {
+      if (fd != power_pipe[0]) close(fd);
+    }
     const std::string power_fd = std::to_string(power_pipe[0]);
     setenv("DENIAL_PEN_POWER_FD", power_fd.c_str(), 1);
     setpgid(0, 0);
