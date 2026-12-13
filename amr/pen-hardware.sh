@@ -228,6 +228,33 @@ camera() {
     fi
 }
 
+# 屏幕方向：写进安装根的 hardware.conf，退出桌面再进入生效。
+denial_state_dir() {
+    dir=$(dirname "${DENIAL_COMPOSITOR_BINARY:-/userdisk/denial/current/denial-command.sh}")
+    (cd "$dir/../.." 2>/dev/null && pwd) || printf '/userdisk/denial\n'
+}
+
+screen_orientation() {
+    conf=$(denial_state_dir)/hardware.conf
+    current=$(sed -n 's/^DENIAL_PANEL_ORIENTATION=//p' "$conf" 2>/dev/null | head -1)
+    [ -n "$current" ] || current=90
+    choice=$(printf '%s\n' '横向 90°' '横向 270°' '竖向 266x960' '跟随固件' \
+        | dialog --title="屏幕方向（当前 $current）" --list --column='方向' --separator='') || return 0
+    case "$choice" in
+        '横向 90°') value=90 ;;
+        '横向 270°') value=270 ;;
+        '竖向 266x960') value=portrait ;;
+        '跟随固件') value=firmware ;;
+        *) return 0 ;;
+    esac
+    mkdir -p "${conf%/*}"
+    [ -e "$conf" ] || : >"$conf"
+    grep -v '^DENIAL_PANEL_ORIENTATION=' "$conf" >"$conf.new" 2>/dev/null || : >"$conf.new"
+    printf 'DENIAL_PANEL_ORIENTATION=%s\n' "$value" >>"$conf.new"
+    mv -f "$conf.new" "$conf"
+    printf '已设为 %s。\n请按 Home 退出桌面后再进入，方向才会生效。\n' "$value" | message 屏幕方向
+}
+
 session_password() {
     status=$(printf '%s\n' status | "$DENIAL_COMPOSITOR_BINARY" --pen-session-password) || {
         printf '%s\n' '暂时无法读取锁屏状态。' | message 锁屏密码
@@ -261,11 +288,12 @@ session_password() {
 
 while :; do
     choice=0
-    choice=$(printf '%s\n' Wi-Fi 相机 锁屏密码 | dialog --title='设备工具' --list --column='功能' --separator='' --button='打开:0' --button='关闭:1') || exit 0
+    choice=$(printf '%s\n' Wi-Fi 相机 锁屏密码 屏幕方向 | dialog --title='设备工具' --list --column='功能' --separator='' --button='打开:0' --button='关闭:1') || exit 0
     case "$choice" in
         Wi-Fi) wifi ;;
         相机) camera ;;
         锁屏密码) session_password ;;
+        屏幕方向) screen_orientation ;;
         *) exit 0 ;;
     esac
 done
