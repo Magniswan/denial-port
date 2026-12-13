@@ -21,7 +21,7 @@ dialog() {
 }
 
 message() {
-    dialog --title="$1" --text-info --wrap --button='关闭:0' || :
+    dialog --title="$1" --text-info --wrap --button='Close:0' || :
 }
 
 # wpa_cli 会把非 ASCII 的 SSID 转义成 \xNN，显示前还原成正常字符
@@ -75,15 +75,15 @@ enable_wifi() {
 }
 
 join_wifi() {
-    ssid=$(dialog --title='连接 WPA/WPA2 网络' --entry --entry-label='网络名称（SSID）' \
-        --button='下一步:0' --button='返回:1') || return 0
+    ssid=$(dialog --title='Connect WPA/WPA2' --entry --entry-label='SSID' \
+        --button='Next:0' --button='Back:1') || return 0
     ssid_hex=$(printf '%s' "$ssid" | od -An -v -tx1 | tr -d ' \n')
     if [ -z "$ssid_hex" ] || [ "${#ssid_hex}" -gt 64 ]; then
         printf '%s\n' 'Wi-Fi 网络名称长度无效。' | message Wi-Fi
         return
     fi
-    psk=$(dialog --title='Wi-Fi 密码' --entry --entry-label='WPA/WPA2 密码' --hide-text \
-        --button='连接:0' --button='返回:1' | packaged wpa_passphrase "$ssid" 2>/dev/null | \
+    psk=$(dialog --title='Wi-Fi password' --entry --entry-label='Password' --hide-text \
+        --button='Connect:0' --button='Back:1' | packaged wpa_passphrase "$ssid" 2>/dev/null | \
         awk '$1 ~ /^psk=[[:xdigit:]]+$/ && length($1) == 68 { print substr($1, 5) }')
     if [ "${#psk}" -ne 64 ]; then return; fi
     id=$(wifi_client add_network)
@@ -109,12 +109,12 @@ wifi() {
         status=$(wifi_client status)
         if printf '%s\n' "$status" | grep -Fxq wpa_state=INTERFACE_DISABLED; then
             printf '%s\n' '无线接口已关闭。' | \
-                dialog --title="Wi-Fi ($iface)" --text-info --button='开启 Wi-Fi:5' \
-                    --button='关闭:0' || choice=$?
+                dialog --title="Wi-Fi ($iface)" --text-info --button='Wi-Fi on:5' \
+                    --button='Close:0' || choice=$?
         else
             printf '%s\n' "$status" | awk -F= '/^(ssid|wpa_state|ip_address|freq)=/ { print }' | \
-                dialog --title="Wi-Fi ($iface)" --text-info --button='扫描:2' \
-                    --button='已保存:3' --button='新网络:4' --button='关闭:0' || choice=$?
+                dialog --title="Wi-Fi ($iface)" --text-info --button='Scan:2' \
+                    --button='Saved:3' --button='New:4' --button='Close:0' || choice=$?
         fi
         case "$choice" in
             2)
@@ -128,7 +128,7 @@ wifi() {
                     END { for (ssid in best) printf "%s\t%s\n", ssid, best[ssid] }' |
                     sort -t '	' -k2 -n -r |
                     awk -F '\t' '{ printf "%s  %s dBm\n", $1, $2 }' |
-                    unescape_wifi | message '附近网络'
+                    unescape_wifi | message 'Nearby'
                 ;;
             3)
                 # 只列出当前连接的和本次扫描范围内的已保存网络，不铺全部历史
@@ -143,8 +143,8 @@ wifi() {
                     }
                     NR > 1 && $1 ~ /^[0-9]+$/ && ($2 == cur || ($2 in seen)) { print $1; print $2; print $4 }' | \
                     unescape_wifi | \
-                    dialog --list --title='已保存的 Wi-Fi' --column=ID --column=SSID --column=状态 --print-column=1 \
-                        --separator='' --button='连接:0' --button='返回:1') || continue
+                    dialog --list --title='Saved Wi-Fi' --column=ID --column=SSID --column=State --print-column=1 \
+                        --separator='' --button='Connect:0' --button='Back:1') || continue
                 case "$id" in
                     ''|*[!0-9]*) continue ;;
                 esac
@@ -210,8 +210,8 @@ camera() {
         printf '%s\n' '没有发现支持拍照的 V4L2 视频输入。' | message 相机
         return
     fi
-    node=$(printf '%s\n' "$nodes" | dialog --list --title='相机' --column='视频输入' \
-        --separator='' --button='拍照:0' --button='返回:1') || return 0
+    node=$(printf '%s\n' "$nodes" | dialog --list --title='Camera' --column='Video input' \
+        --separator='' --button='Capture:0' --button='Back:1') || return 0
     printf '%s\n' "$nodes" | grep -Fxq -- "$node" || return 0
     mode=$(camera_mode "$node") || return 0
     pictures=$XDG_DATA_HOME/Pictures
@@ -222,7 +222,7 @@ camera() {
         [ "$(od -An -N2 -tx1 "$photo" | tr -d ' \n')" = ffd8 ]; then
         target=$pictures/Camera-$(date +%Y%m%d-%H%M%S)-${photo##*.}.jpg
         mv "$photo" "$target"
-        dialog --title='相机' --picture --filename="$target" --size=fit --button='关闭:0' || :
+        dialog --title='Camera' --picture --filename="$target" --size=fit --button='Close:0' || :
     else
         printf '%s\n' '相机没有返回照片，可能正在被固件使用。' | message 相机
     fi
@@ -239,7 +239,7 @@ screen_orientation() {
     current=$(sed -n 's/^DENIAL_PANEL_ORIENTATION=//p' "$conf" 2>/dev/null | head -1)
     [ -n "$current" ] || current=90
     choice=$(printf '%s\n' '横向 90°' '横向 270°' '竖向 266x960' '跟随固件' \
-        | dialog --title="屏幕方向（当前 $current）" --list --column='方向' --separator='') || return 0
+        | dialog --title="Screen direction ($current)" --list --column='Direction' --separator='') || return 0
     case "$choice" in
         '横向 90°') value=90 ;;
         '横向 270°') value=270 ;;
@@ -262,8 +262,8 @@ session_password() {
     }
     old=
     if [ "$status" = configured ]; then
-        action=$(printf '%s\n' 修改密码 移除密码 | dialog --title='锁屏密码' --list --column='操作' --separator='') || return 0
-        old=$(dialog --title='锁屏密码' --entry --entry-label='当前密码' --hide-text) || return 0
+        action=$(printf '%s\n' 修改密码 移除密码 | dialog --title='Lock password' --list --column='Action' --separator='') || return 0
+        old=$(dialog --title='Lock password' --entry --entry-label='Current password' --hide-text) || return 0
         if [ "$action" = 移除密码 ]; then
             if printf '%s\n' clear "$old" | "$DENIAL_COMPOSITOR_BINARY" --pen-session-password; then
                 result='已移除锁屏密码。'
@@ -275,8 +275,8 @@ session_password() {
             return
         fi
     fi
-    new=$(dialog --title='设置锁屏密码' --entry --entry-label='新密码（6 到 128 个字符）' --hide-text) || { unset old; return 0; }
-    confirm=$(dialog --title='确认锁屏密码' --entry --entry-label='再输入一次新密码' --hide-text) || { unset old new; return 0; }
+    new=$(dialog --title='Set lock password' --entry --entry-label='New password' --hide-text) || { unset old; return 0; }
+    confirm=$(dialog --title='Confirm lock password' --entry --entry-label='Confirm password' --hide-text) || { unset old new; return 0; }
     if printf '%s\n' set "$old" "$new" "$confirm" | "$DENIAL_COMPOSITOR_BINARY" --pen-session-password; then
         result='已保存，下次锁屏或进入 Denial 时生效。'
     else
@@ -288,7 +288,7 @@ session_password() {
 
 while :; do
     choice=0
-    choice=$(printf '%s\n' Wi-Fi 相机 锁屏密码 屏幕方向 | dialog --title='设备工具' --list --column='功能' --separator='' --button='打开:0' --button='关闭:1') || exit 0
+    choice=$(printf '%s\n' Wi-Fi 相机 锁屏密码 屏幕方向 | dialog --title='Pen Tools' --list --column='Item' --separator='' --button='Open:0' --button='Close:1') || exit 0
     case "$choice" in
         Wi-Fi) wifi ;;
         相机) camera ;;
