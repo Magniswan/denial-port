@@ -1,0 +1,53 @@
+{
+  "profile": "rk3562-y02-v10",
+  "launcherAbi": "falcon-aarch64-glibc",
+  "arch": "aarch64",
+  "kernel": "5.10.160",
+  "compatible": "rockchip,rk3562-y02-v10",
+  "protocol": 1,
+  "version": "0.1.51",
+  "baseParts": [
+    "shared",
+    "runtime",
+    "desktop",
+    "gpu-y02",
+    "compositor",
+    "shell-aot",
+    "bluetooth-audio",
+    "app-center",
+    "desktop-tools",
+    "device-session",
+    "program"
+  ],
+  "deviceParts": [
+    "program",
+    "gpu-y02",
+    "rk3562-codecs",
+    "compositor",
+    "device-session"
+  ],
+  "apps": [
+    "localsend",
+    "piliplus",
+    "yeteasemusic",
+    "fluffychat",
+    "epiphany"
+  ],
+  "hardware": {
+    "gpu": "y02",
+    "home": "gpio-keys",
+    "power": "rk805-pwrkey",
+    "powerName": "rk805 pwrkey",
+    "wifi": "bes2600",
+    "volume": "firmware",
+    "upower": false,
+    "systemPower": false,
+    "sessionAuth": true,
+    "customBluealsa": true,
+    "aacRate": 0,
+    "ondemand": false,
+    "hynitronWake": false,
+    "sensorSysfs": false
+  },
+  "kernelBuild": "#18 SMP Tue Jul 28 18:14:54 CST 2026"
+}

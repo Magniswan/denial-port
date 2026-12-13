@@ -2,8 +2,8 @@
 # Only selected by the Orange firmware profile. Called before activating the release.
 set -eu
 release=$1
-test "$(uname -m)" = aarch64 && test "$(uname -r)" = 5.10.160 &&
-    tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq rockchip,rk3562-orange-v10 || exit 92
+. "$release/device-profile.sh"
+pen_matches && [ "$pen_gpu" = orange ] || exit 92
 gpu=$release/gpu-runtime
 test -x "$gpu/libexec/wpe-gpu-probe" &&
     (cd "$gpu" && sha256sum -c "$release/flutter-gpu.sha256" >/dev/null) || {

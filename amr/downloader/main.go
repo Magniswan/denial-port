@@ -29,13 +29,24 @@ const origin = "https://cb.tesbin.top"
 var digest = regexp.MustCompile("^[a-f0-9]{64}$")
 var ident = regexp.MustCompile("^[a-z0-9][a-z0-9.-]{0,63}$")
 
+// The production build links the Go toolchain's bounded-window Zstd reader.
+// Plain host builds and older AMRs continue to use the canonical gzip blobs.
+var zstdReader func(io.Reader) io.Reader
+
+type Alternative struct {
+	Hash string
+	Size int64
+}
+
 type Part struct {
+	Zstd       *Alternative
 	Name, Hash string
 	Size       int64
 	Component  bool
 	Requires   []string
 }
 type Release struct {
+	KernelBuild                                          string
 	Profile, Arch, Kernel, Compatible, Previous, Version string
 	Sequence, Protocol                                   int
 	Parts                                                []Part
@@ -108,6 +119,9 @@ func decode(b []byte) (Reply, Release, error) {
 	for _, p := range r.Parts {
 		if !ident.MatchString(p.Name) || !digest.MatchString(p.Hash) || p.Size < 1 || p.Size > 2<<30 || seen[p.Name] {
 			return e, r, errors.New("分包清单无效")
+		}
+		if z := p.Zstd; z != nil && (!digest.MatchString(z.Hash) || z.Size < 1 || z.Size >= p.Size) {
+			return e, r, errors.New("Zstandard 分包信息无效")
 		}
 		for _, dep := range p.Requires {
 			if !components[dep] {
@@ -303,6 +317,12 @@ func readDevice() (deviceIdentity, error) {
 }
 
 func (d deviceIdentity) matches(r Release) bool {
+	if r.KernelBuild != "" {
+		build, err := exec.Command("uname", "-v").Output()
+		if err != nil || strings.TrimSpace(string(build)) != r.KernelBuild {
+			return false
+		}
+	}
 	if r.Protocol != 1 || r.Arch != d.Arch || r.Kernel != d.Kernel {
 		return false
 	}
@@ -779,6 +799,31 @@ func run(a []string) error {
 	case "id":
 		fmt.Println(e.Hash)
 		return nil
+	case "unpack-zstd":
+		if len(a) != 5 || zstdReader == nil {
+			return errors.New("不支持 Zstandard")
+		}
+		for _, p := range r.Parts {
+			if p.Name != a[3] || p.Zstd == nil {
+				continue
+			}
+			f, err := os.OpenFile(a[4], os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			h := sha256.New()
+			n, err := io.Copy(h, io.LimitReader(f, p.Zstd.Size+1))
+			if err != nil || n != p.Zstd.Size || hex.EncodeToString(h.Sum(nil)) != p.Zstd.Hash {
+				return errors.New("Zstandard 分包校验失败")
+			}
+			if _, err = f.Seek(0, io.SeekStart); err != nil {
+				return err
+			}
+			_, err = io.Copy(os.Stdout, zstdReader(f))
+			return err
+		}
+		return errors.New("未找到 Zstandard 分包")
 	case "fetch":
 		if len(a) != 5 {
 			return errors.New("分包参数错误")
@@ -790,6 +835,17 @@ func run(a []string) error {
 			// Keep the controller last. Spread requests over the direct mirrors.
 			if len(e.Mirrors) > 1 {
 				rand.Shuffle(len(e.Mirrors)-1, func(i, j int) { e.Mirrors[i], e.Mirrors[j] = e.Mirrors[j], e.Mirrors[i] })
+			}
+			if z := p.Zstd; z != nil && zstdReader != nil && os.Getenv("DENIAL_ACCEPT_ZSTD") == "1" {
+				alt := Part{Name: p.Name, Hash: z.Hash, Size: z.Size}
+				for _, m := range e.Mirrors {
+					if err = downloadFile(m, alt, a[4]+".zst", z.Hash+".tar.zst"); err == nil {
+						fmt.Println("zstd")
+						return nil
+					}
+					fmt.Fprintln(os.Stderr, err)
+				}
+				fmt.Fprintln(os.Stderr, "Zstandard 镜像不可用，改用 gzip")
 			}
 			for _, m := range e.Mirrors {
 				fmt.Printf("下载 %s（%.1f MB）\n", p.Name, float64(p.Size)/1e6)

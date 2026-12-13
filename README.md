@@ -1,6 +1,6 @@
 # Denial 词典笔安装管理器
 
-Falcon 启动器负责安装、修复和进入本地 Denial 桌面。桌面内置的 Flutter 应用中心负责管理服务器上架的应用及其依赖。当前设备目录收录 **RK3562 Orange V10、aarch64、5.10.160**。安装数据位于 `/userdisk/denial`，可在没有网络时启动已匹配的本地桌面。
+Falcon 启动器负责安装、修复和进入本地 Denial 桌面。桌面内置的 Flutter 应用中心负责管理服务器上架的应用及其依赖。本地设备目录包含 RK3562 Orange V10 和 Y02 V10，两者使用 aarch64、5.10.160。Y02 限定 #18 固件，应用开放测试，详见[设备进度](DEVICE_STATUS.md)。同平台新增机型从[设备配置与组包](docs/device-build.md)开始。安装数据位于 `/userdisk/denial`，可在没有网络时启动已匹配的本地桌面。
 
 桌面源自 Doctor Logix 和贡献者开发的 Denial。这里维护词典笔端的 Falcon 安装器、固件接入和应用分包。各项目的原作者、源码基线和许可见[上游项目与署名](UPSTREAMS.md)。[Denial 原仓库](https://github.com/denialwm/denial)
 

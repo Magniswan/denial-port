@@ -49,6 +49,8 @@ python3 catalog/check_device.py aarch64 5.10.160 rockchip,rk3562-orange-v10 rock
 | 命中错误或多项 | 排查通用 SoC 项与板级项重叠。修正后同时复测新旧设备的完整列表。 |
 | 两种不兼容固件提供相同匹配信息 | 先解决识别问题。可由同一程序可靠探测的差异在运行时分支处理，否则先扩展识别协议，暂停向这组设备分发冲突的包。 |
 
+从 0.1.43 起，启动器还会在下载前对有 `kernelBuild` 的设备核对完整 `uname -v`，本地检查时加 `--kernel-build`。该字段不参与服务端消歧。
+
 协议 v1 只用 `arch`、`kernel`、`protocol` 和 compatible 列表中的精确成员匹配。商品名、固件版本号和 `launcherAbi` 不参与消歧。[服务端](../catalog/server.py)在零命中或多命中时返回 409。工具复用该逻辑，只查检出的配置，无法证明线上已发布或硬件兼容。
 
 ## 2. 单独判断 Falcon 启动器能否复用
@@ -60,6 +62,8 @@ python3 catalog/check_device.py aarch64 5.10.160 rockchip,rk3562-orange-v10 rock
 
 ## 3. 准备最小桌面，再增加应用
 
+同平台优先使用[配置驱动的构建流程](device-build.md)，从已验证的驱动方案开始。
+
 按 [Orange 示例](../catalog/profiles/rk3562-orange-v10.json)和[校验代码](../catalog/profile_catalog.py)填写 `catalog/profiles/<profile>.json`。文件名与 `profile` 一致，填写准确的身份字段、`protocol: 1`、`launcherAbi` 和桌面 `version`。加入后重跑第 1 步并指定 `--expect`。
 
 - `baseParts` 以 `shared` 开头并包含 `program`。`deviceParts` 包含 `program`，列出 GPU、编解码器等需单独确认的包，包括应用间接依赖的硬件组件，排除 `shared`。
@@ -70,9 +74,9 @@ python3 catalog/check_device.py aarch64 5.10.160 rockchip,rk3562-orange-v10 rock
 
 | 位置 | 需要核实或修改的内容 |
 | --- | --- |
-| [桌面构建](../tools/build-amr.ps1)、[程序打包](../tools/package-program.py) | 当前桌面构建指定 Orange 基线，打包检查 ARM64 AOT。新板应准备目标程序树。更换启动器 ABI 不会自动切换桌面目标。 |
-| [安装流程](../amr/install-online.sh)、[Orange 准备脚本](../catalog/prepare-orange.sh) | `program/tree/` 至少提供 `prepare-device.sh`、可执行的 `run-denial.sh` 和 `display-session`。切换 `current` 前核对固件、驱动完整性、引擎和 AOT。错板或校验失败时保留原安装。 |
-| [会话监督](../amr/display-session.cpp) | 现有实现检查 Orange、内核、权限、miniapp 父进程链、显示锁、Home、电源、背光和触控唤醒节点。为目标实现接管和恢复，保留不匹配时拒绝接管的保护。 |
+| [桌面构建](../tools/build-amr.ps1)、[程序打包](../tools/package-program.py) | 全量构建准备 Orange 基线，随后使用 `tools/build-device.py` 生成选定板型的程序和驱动。更换启动器 ABI 不会自动切换桌面目标。 |
+| [安装流程](../amr/install-online.sh)、[Orange 准备脚本](../catalog/prepare-orange.sh) | `program` 提供 `prepare-device.sh`、`run-denial.sh`，`device-session` 提供 `display-session` 和硬件参数。切换 `current` 前核对固件、驱动完整性、引擎和 AOT。错板或校验失败时保留原安装。 |
+| [会话监督](../amr/display-session.cpp) | 监督器按生成的头文件检查板型、内核、权限、miniapp 父进程链、显示锁、Home、电源、背光和触控唤醒节点。为目标实现接管和恢复，保留不匹配时拒绝接管的保护。 |
 | [启动脚本](../amr/run-denial.sh)、[面板解析](../amr/panel-profile.awk)、[触控](../amr/touch-runtime.sh) | 分别记录 DRM 接口与扫描模式、可见区域及偏移、触控原始范围与校准、传感器轴向。核对固件配置格式和实际解析输出。Orange 扫描 480×960、可见 266×960，仅供对照。 |
 | [硬件](../amr/pen-hardware.sh)、[桌面运行时](../amr/desktop-runtime.sh)、[应用启动](../amr/desktop-app.sh) | 核对加载器、库路径、GPU 节点、内核模块及用户态库。分别检查合成器、设置和应用实际 renderer。 |
 | [电源](../amr/pen-system.sh)、[Wi-Fi](../amr/pen-wifi.sh)、[音频](../amr/audio-runtime.sh)、[PipeWire](../amr/pipewire-runtime.sh)、[蓝牙](../amr/bluetooth-runtime.sh) | 核对固件服务、接口、混音器和控制权限，明确进入前状态、接管顺序及退出恢复。缺少硬件或服务时禁用对应入口并说明范围。 |

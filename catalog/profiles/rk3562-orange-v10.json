@@ -5,8 +5,48 @@
   "kernel": "5.10.160",
   "compatible": "rockchip,rk3562-orange-v10",
   "protocol": 1,
-  "version": "0.1.50",
-  "baseParts": ["shared", "runtime", "desktop", "gpu-orange", "program"],
-  "deviceParts": ["program", "gpu-orange", "rk3562-codecs"],
-  "apps": ["localsend", "piliplus", "yeteasemusic", "fluffychat", "epiphany"]
+  "version": "0.1.51",
+  "baseParts": [
+    "shared",
+    "runtime",
+    "desktop",
+    "gpu-orange",
+    "compositor",
+    "shell-aot",
+    "bluetooth-audio",
+    "app-center",
+    "desktop-tools",
+    "device-session",
+    "program"
+  ],
+  "deviceParts": [
+    "program",
+    "gpu-orange",
+    "rk3562-codecs",
+    "compositor",
+    "device-session"
+  ],
+  "apps": [
+    "localsend",
+    "piliplus",
+    "yeteasemusic",
+    "fluffychat",
+    "epiphany"
+  ],
+  "hardware": {
+    "gpu": "orange",
+    "home": "adc-keys",
+    "power": "rk805-pwrkey",
+    "powerName": "rk805 pwrkey",
+    "wifi": "bes2600",
+    "volume": "firmware",
+    "upower": true,
+    "systemPower": true,
+    "sessionAuth": true,
+    "customBluealsa": false,
+    "aacRate": 48000,
+    "ondemand": true,
+    "hynitronWake": true,
+    "sensorSysfs": true
+  }
 }

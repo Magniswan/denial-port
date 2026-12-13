@@ -119,8 +119,16 @@ stock_bluealsa_owner() {
 suspend_stock_bluetooth_audio() (
     owner=$(stock_bluealsa_owner) || return 1
     [ -n "$owner" ] || return 0
-    [ "$(readlink "/proc/$owner/exe")" = /usr/bin/bluealsa ] || return 1
     parent=$(awk '{ print $4 }' "/proc/$owner/stat") || return 1
+    case "$(readlink "/proc/$owner/exe")" in
+        /usr/bin/bluealsa) ;;
+        /userdata/local/bluealsa_custom/bluealsa_orig)
+            [ "${pen_customBluealsa:-0}" = 1 ] && pen_matches || return 1
+            tr '\000' '\n' <"/proc/$parent/cmdline" | grep -Fxq /usr/bin/runBlueAlsa || return 1
+            signature=$(sha256sum "/proc/$owner/exe") || return 1
+            [ "${signature%% *}" = 82b984d4c9e593f834eef11bc29037aa1777aa4162c9f2be72ddbf6f1347994a ] || return 1 ;;
+        *) echo 'DENIAL_AUDIO unknown BlueALSA owner' >&2; return 1 ;;
+    esac
     guardian=$(awk '{ print $4 }' "/proc/$parent/stat") || return 1
     [ "$(readlink "/proc/$guardian/exe")" = /usr/bin/guardian_run ] || return 1
     tr '\000' '\n' <"/proc/$guardian/cmdline" | grep -Fxq /usr/bin/runBlueAlsa || return 1

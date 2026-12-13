@@ -101,9 +101,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Settings Wayland EGL probe build failed' }
 
 $cxx = (LinuxPath $toolchain) + '/aarch64-buildroot-linux-gnu-g++'
 $supervisor = LinuxPath "$program/display-session"
-& wsl.exe -d $Distro -- $cxx -std=c++11 -O2 -Wall -Wextra -Werror -static-libstdc++ -static-libgcc (LinuxPath "$project/display-session.cpp") -o $supervisor
+& python "$root/catalog/profile_catalog.py" $LauncherAbi $program --device rk3562-orange-v10
+if ($LASTEXITCODE -ne 0) { throw 'Invalid device profile' }
+& wsl.exe -d $Distro -- $cxx -include (LinuxPath "$program/device-profile.h") -std=c++11 -O2 -Wall -Wextra -Werror -static-libstdc++ -static-libgcc (LinuxPath "$project/display-session.cpp") -o $supervisor
 if ($LASTEXITCODE -ne 0) { throw 'Denial display supervisor build failed' }
 
+Remove-Item -LiteralPath "$program/device-profile.h"
 $maliLink = LinuxPath (Join-Path (Split-Path $ToolchainRoot) 'device-package/payload/mali')
 $eglShim = LinuxPath "$program/mali/libEGL.so.1"
 & wsl.exe -d $Distro -- $compiler -O2 -Wall -Wextra -Werror -fPIC -shared '-Wl,-Bsymbolic-functions' '-Wl,-soname,libEGL.so.1' '-Wl,--no-as-needed' "-L$maliLink" (LinuxPath "$project/mali-egl.c") '-l:libmali_hook.so.1' '-l:libmali.so.1' -ldl -pthread -o $eglShim

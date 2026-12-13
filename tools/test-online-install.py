@@ -15,6 +15,8 @@ if check_app_center:
     sys.argv.remove("--app-center")
 out = Path(sys.argv[1]).resolve()
 entry = json.loads((out/"release.json").read_bytes())
+gpu = next(p["name"][4:] for p in entry["parts"] if p["name"].startswith("gpu-"))
+prepare = root / f"catalog/prepare-{gpu}.sh"
 
 
 def check_pipewire(release):
@@ -45,12 +47,17 @@ with tempfile.TemporaryDirectory() as temp:
     (assets/"launcher-version").write_text("0.1.29")
     (assets/"profiles.json").write_text(json.dumps([entry]))
     assert not (legacy/"gpu-runtime").exists()
-    (base/"compatible").write_bytes(b"rockchip,rk3562-orange-v10\0")
+    (base/"compatible").write_bytes(entry["compatible"].encode()+b"\0")
     # Use a real root-isolate probe with the just-installed runtime, loader and AOT.
     qemu=shlex.quote(str(root.parent/"downloads/qemu-host/usr/bin/qemu-aarch64"))
-    (base/"hardware-probe").write_text((root/"catalog/prepare-orange.sh").read_text().replace("/proc/device-tree/compatible",str(base/"compatible")).replace('timeout -k 2 45 "$libs/ld-linux','timeout -k 2 45 '+qemu+' "$libs/ld-linux'))
+    sys.path.insert(0, str(root/"catalog"))
+    from profile_catalog import load_catalog, device_files
+    device_files(load_catalog()[0][entry["profile"]], base)
+    probe_profile = base/"device-profile.sh"
+    probe_profile.write_text(probe_profile.read_text().replace("/proc/device-tree/compatible",str(base/"compatible")))
+    (base/"hardware-probe").write_text(prepare.read_text().replace('"$release/device-profile.sh"',shlex.quote(str(probe_profile))).replace('timeout -k 2 45 "$libs/ld-linux','timeout -k 2 45 '+qemu+' "$libs/ld-linux'))
     uname=base/"uname"
-    uname.write_text('#!/bin/sh\ncase "$1" in -m) echo aarch64;; -r) echo 5.10.160;; esac\n');uname.chmod(0o755)
+    uname.write_text('#!/bin/sh\ncase "$1" in -m) echo aarch64;; -r) echo 5.10.160;; -v) echo '+shlex.quote(entry.get("kernelBuild","test"))+';; esac\n');uname.chmod(0o755)
     entry.update(sequence=1,previous="0"*64)
     manifest=base/"fixture.json";raw=json.dumps(entry,sort_keys=True,separators=(",",":")).encode()
     envelope=dict(hash=hashlib.sha256(raw).hexdigest(),block=entry,mirrors=[dict(url="https://example.invalid/files",pin="")])
@@ -76,9 +83,15 @@ if a[1]=='resolve':
 elif a[1]=='fetch':
  parts=json.loads(Path(a[2]).read_bytes())['block']['parts']
  p=next(p for p in parts if p['name']==a[3])
+ if os.environ.get('TEST_ZSTD') and p.get('zstd') and os.environ.get('DENIAL_ACCEPT_ZSTD'):
+  z=p['zstd']
+  shutil.copyfile(Path(os.environ['TEST_DIST'])/(z['hash']+'.tar.zst'),a[4]+'.zst')
+  print('zstd')
+  sys.exit(0)
  src=Path(os.environ['TEST_DIST'])/(p['hash']+'.tar.gz')
  shutil.copyfile(src,a[4])
  with open(a[4],'rb') as f:assert hashlib.file_digest(f,'sha256').hexdigest()==p['hash']
+elif a[1]=='unpack-zstd':os.execv(os.environ['TEST_ZSTD'],[os.environ['TEST_ZSTD']]+a[1:])
 else:os.execv(os.environ['TEST_PLANNER'],[os.environ['TEST_PLANNER']]+a[1:])
 """)
     def with_hardware_probe(installer):
@@ -133,11 +146,16 @@ else:os.execv(os.environ['TEST_PLANNER'],[os.environ['TEST_PLANNER']]+a[1:])
     assert json.loads((device / "manager-status.json").read_bytes())["state"] == "repair"
     assert subprocess.run([*cmd[:-2], "desktop", str(legacy)], env=env).returncode != 0
     assert (device/"current").resolve() == release
-    (base/"compatible").write_bytes(b"rockchip,rk3562-orange-v10\0")
-    assert (release/"prepare-device.sh").read_bytes()==(root/"catalog/prepare-orange.sh").read_bytes()
+    (base/"compatible").write_bytes(entry["compatible"].encode()+b"\0")
+    if (release/"device-profile.sh").exists():
+        assert (release/"prepare-device.sh").read_bytes() == prepare.read_bytes()
+        subprocess.run(["sha256sum", "--quiet", "-c", "files.sha256"], cwd=release, check=True)
+        assert not (release/"desktop-apps/usr/lib/aarch64-linux-gnu/libvulkan_radeon.so").exists()
+        assert (release/"desktop-apps/usr/lib/aarch64-linux-gnu/libvulkan_lvp.so").is_file()
     assert not (device/"gpu-runtime").exists()
-    assert (release/"gpu-runtime/gpu/mali/lib/libmali.so.1").is_file()
-    assert (release/"gpu-runtime/gpu/modules/5.10.160/bifrost_kbase.ko").is_file()
+    driver = release/("gpu-y02" if gpu == "y02" else "gpu-runtime/gpu")
+    assert (driver/"mali/lib/libmali.so.1").is_file()
+    assert (driver/"modules/5.10.160/bifrost_kbase.ko").is_file()
     assert (device/"config/test").read_text()=="keep"
     check_pipewire(release)
     if entry.get("apps"):
@@ -308,8 +326,9 @@ else:os.execv(os.environ['TEST_PLANNER'],[os.environ['TEST_PLANNER']]+a[1:])
                 assert (pili/rel).is_symlink() and (pili/rel).resolve(strict=True).is_relative_to(release/"components")
         subprocess.run(apps_cmd,check=True,env=env)
         assert all(a["installed"] for a in json.loads((device/"available-apps.json").read_bytes()))
-    assert (release/"desktop-apps/opt/piliplus/piliplus").stat().st_mode&0o100
-    assert (release/"desktop-apps/opt/localsend_app/localsend_app").exists()
+    if entry.get("apps"):
+        assert (release/"desktop-apps/opt/piliplus/piliplus").stat().st_mode&0o100
+        assert (release/"desktop-apps/opt/localsend_app/localsend_app").exists()
     a=release/"runtime/system/usr/lib/aarch64-linux-gnu/libLLVM-15.so.1"
     b=release/"desktop-apps/usr/lib/aarch64-linux-gnu/libLLVM-15.so.1"
     assert a.samefile(b)
@@ -354,4 +373,6 @@ else:os.execv(os.environ['TEST_PLANNER'],[os.environ['TEST_PLANNER']]+a[1:])
         if entry.get("apps"):
             assert user_file.read_text() == "keep"
         print(f"PASS: {entry['version']} -> {upgrade['version']} with existing apps and settings")
-    print("PASS: install, QEMU AOT, shared inode, app removal and reinstall, retained data, GPU and repair")
+    print("PASS: simulated install, QEMU AOT, shared inode and GPU archive checks")
+    if entry.get("apps"):
+        print("PASS: optional apps, removal, reinstall and retained user data")

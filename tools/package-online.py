@@ -1,4 +1,5 @@
 """Build Linux packages, preserving file modes and linking identical dependency files."""
+from device_parts import split_program, UNUSED_VULKAN
 import collections
 import json
 import os
@@ -83,6 +84,8 @@ with tempfile.TemporaryDirectory(prefix="denial-distribution-") as tmp, tempfile
     unpack(dist/"denial-rk3562-arm64-probe.tar.gz", parts["runtime"])
     subprocess.run(["sh", root/"tools/stage-emoji-font.sh", parts["runtime"]], check=True)
     unpack(dist/"denial-desktop-apps-arm64.tar.gz", parts["desktop"])
+    for rel in UNUSED_VULKAN:
+        (parts["desktop"]/rel).unlink(missing_ok=True)
     desktop = parts["desktop"]/"desktop-apps"
     # These entries were retired in the mobile desktop. Keep its new IME data.
     shutil.rmtree(desktop/"opt"/"pen-notes")
@@ -174,12 +177,12 @@ with tempfile.TemporaryDirectory(prefix="denial-distribution-") as tmp, tempfile
     (program/"denial-rk3562-packaging-source.zip").unlink(missing_ok=True)
     for path in program.glob("*.zip"):
         shutil.move(path,sources/path.name)
-    (program/"files.sha256").unlink(missing_ok=True)
-    (program/"files.sha256").write_text("".join(f"{sha(p)}  {p.relative_to(program)}\n" for p in sorted(program.rglob("*")) if p.is_file() and not p.is_symlink()))
+    extras = split_program(program)
+    parts.update(extras)
     # Windows-staged runtime files carry 0777. For identical dependencies keep executable access when any consumer needs it.
     copies = collections.defaultdict(list)
     for name,folder in parts.items():
-        if name in ("shared","program","gpu-orange"): continue
+        if name in ("shared","program","gpu-orange") or name in extras: continue
         for path in sorted(folder.rglob("*")):
             if path.is_symlink() or not path.is_file(): continue
             if path.stat().st_size>=4096:

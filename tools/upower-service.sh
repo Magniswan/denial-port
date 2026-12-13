@@ -66,7 +66,8 @@ case "${1:-start}" in
     start)
         test -x "$binary"
         test -s "$shim"
-        grep -aq 'rockchip,rk3562-orange-v10' /proc/device-tree/compatible
+        . "$base/../device-profile.sh"
+        pen_matches && [ "$pen_upower" = 1 ] || exit 92
         case "$base" in
             */releases/online-*/services)
                 # Earlier online releases recorded only the PID. Match the

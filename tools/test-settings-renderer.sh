@@ -63,4 +63,14 @@ unset DENIAL_SETTINGS_GPU_DIR
 check <<'EOF'
 software
 EOF
+touch "$sandbox/gpu/libpen-mali-gbm-compat.so"
+check <<'EOF'
+probe
+gpu
+EOF
+grep -q 'gpu=y02-wayland' "$XDG_RUNTIME_DIR/settings-renderer"
+: >"$TEST_TRACE"
+status=0
+TEST_PROBE_RESULT=5 "$sandbox/denial-settings" || status=$?
+[ "$status" = 1 ] && [ "$(cat "$TEST_TRACE")" = probe ] || exit 1
 echo 'Settings renderer selection, failed probe, failed app and signal handling passed'

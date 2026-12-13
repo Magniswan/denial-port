@@ -27,6 +27,19 @@
 #include <chrono>
 #include <iterator>
 
+// Production builds supply -include device-profile.h. Standalone unit tests
+// may compile the helpers, but an unprofiled supervisor cannot own the display.
+#ifndef PEN_compatible
+#define PEN_compatible ""
+#define PEN_arch ""
+#define PEN_kernel ""
+#define PEN_kernelBuild ""
+#define PEN_home ""
+#define PEN_power ""
+#define PEN_powerName ""
+#define PEN_hynitronWake "0"
+#endif
+
 namespace {
 volatile sig_atomic_t stopping = 0;
 volatile sig_atomic_t stop_signal_number = 0;
@@ -270,10 +283,19 @@ int main(int argc, char** argv) {
   setvbuf(stderr, nullptr, _IONBF, 0);
   const long long started = now_ms();
   if (argc < 2) return 2;
+  const auto compatible = read_file("/proc/device-tree/compatible");
+  auto matches = [&](const std::string& board) {
+    std::istringstream entries(compatible);
+    std::string entry;
+    while (std::getline(entries, entry, '\0'))
+      if (entry == board) return true;
+    return false;
+  };
   struct utsname machine = {};
-  if (uname(&machine) || std::strcmp(machine.machine, "aarch64") ||
-      std::strcmp(machine.release, "5.10.160") || geteuid() != 0 ||
-      read_file("/proc/device-tree/compatible").find("rockchip,rk3562-orange") == std::string::npos) {
+  if (uname(&machine) || std::strcmp(machine.machine, PEN_arch) ||
+      std::strcmp(machine.release, PEN_kernel) || geteuid() != 0 ||
+      !PEN_compatible[0] || !matches(PEN_compatible) ||
+      (PEN_kernelBuild[0] && std::strcmp(machine.version, PEN_kernelBuild))) {
     std::fprintf(stderr, "DENIAL_SESSION_FATAL unsupported device\n");
     return 92;
   }
@@ -299,11 +321,11 @@ int main(int argc, char** argv) {
   const char* home_path = std::getenv("DENIAL_HOME_DEVICE");
   const char* power_path = std::getenv("DENIAL_POWER_DEVICE");
   int home = home_path ? key_device(home_path, nullptr, KEY_HOME)
-                       : key_device("/dev/input/by-path/adc-keys", "adc-keys", KEY_HOME);
+                       : key_device("/dev/input/by-path/" PEN_home, PEN_home, KEY_HOME);
   int power = power_path ? key_device(power_path, nullptr, KEY_POWER)
-                         : key_device("/dev/input/by-path/rk805-pwrkey", "rk805 pwrkey", KEY_POWER);
+                         : key_device("/dev/input/by-path/" PEN_power, PEN_powerName, KEY_POWER);
   const std::string backlight = backlight_path();
-  const HynitronPanel panel{"/dev/input/by-path/hyn_ts", "/sys/kernel/touchscreen/tp_suspend",
+  const HynitronPanel panel{PEN_hynitronWake[0] == '1' ? "/dev/input/by-path/hyn_ts" : "", "/sys/kernel/touchscreen/tp_suspend",
                             "/sys/class/drm/card0-DSI-1/dpms", backlight};
   int brightness = backlight.empty() ? 0 :
       std::atoi(read_file(backlight + "/brightness").c_str());

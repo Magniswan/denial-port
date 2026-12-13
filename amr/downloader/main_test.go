@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -201,5 +202,73 @@ func TestLauncherVersionIdentityAndIntegrity(t *testing.T) {
 	e.Launcher.AppID = "unknown"
 	if err := launcherUpdate(e, "0.1.9", t.TempDir(), "falcon-aarch64-glibc"); err == nil {
 		t.Fatal("accepted wrong app")
+	}
+}
+
+func TestOptionalCompressedTransport(t *testing.T) {
+	// Transport validation is independent of the decoder, tested by the ARM64 install fixture.
+	old := zstdReader
+	defer func() { zstdReader = old }()
+	zstdReader = func(r io.Reader) io.Reader { return r }
+	t.Setenv("DENIAL_ACCEPT_ZSTD", "1")
+	plain, short := []byte("canonical archive"), []byte("zstd")
+	p := Part{Name: "program", Size: int64(len(plain)), Hash: sum(plain), Zstd: &Alternative{Hash: sum(short), Size: int64(len(short))}}
+	shared := Part{Name: "shared", Size: 1, Hash: sum([]byte("x"))}
+	block, _ := json.Marshal(Release{Protocol: 1, Sequence: 1, Profile: "test", Previous: strings.Repeat("0", 64), Parts: []Part{shared, p}})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/" + p.Zstd.Hash + ".tar.zst":
+			w.Write(short)
+		case "/" + p.Hash + ".tar.gz":
+			w.Write(plain)
+		default:
+			http.NotFound(w, req)
+		}
+	}))
+	defer server.Close()
+	envelope, _ := json.Marshal(Reply{Block: block, Hash: sum(block), Mirrors: []Mirror{{URL: server.URL, Pin: sum(server.Certificate().Raw)}}})
+	base := t.TempDir()
+	catalog, path := filepath.Join(base, "catalog"), filepath.Join(base, "dl")
+	if err := os.WriteFile(catalog, envelope, 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"helper", "fetch", catalog, "program", path}
+	if err := run(args); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(path + ".zst"); err != nil || string(b) != "zstd" {
+		t.Fatal("missing verified Zstandard download", err)
+	}
+	if err := os.WriteFile(path+".zst", []byte("oops"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if run([]string{"helper", "unpack-zstd", catalog, "program", path + ".zst"}) == nil {
+		t.Fatal("accepted corrupted alternative")
+	}
+	if err := run(args); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(path); err != nil || !bytes.Equal(b, plain) {
+		t.Fatal("gzip fallback failed", err)
+	}
+	t.Setenv("DENIAL_ACCEPT_ZSTD", "")
+	args[4] = path + ".legacy"
+	if err := run(args); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(args[4]); err != nil || !bytes.Equal(b, plain) {
+		t.Fatal("legacy client did not get gzip", err)
+	}
+}
+
+func TestPinnedKernelBuild(t *testing.T) {
+	d := deviceIdentity{"aarch64", "5.10.160", []string{"vendor,board"}}
+	r := Release{Protocol: 1, Arch: d.Arch, Kernel: d.Kernel, Compatible: d.Compatible[0], KernelBuild: "invalid-test-build"}
+	if d.matches(r) {
+		t.Fatal("accepted a different firmware build")
+	}
+	r.KernelBuild = ""
+	if !d.matches(r) {
+		t.Fatal("legacy release stopped matching")
 	}
 }

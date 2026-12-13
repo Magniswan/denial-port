@@ -47,7 +47,7 @@ find_wifi() {
 
 enable_wifi() {
     if [ -c /dev/bes2600 ] && command -v hal-wifi >/dev/null 2>&1 &&
-        grep -aq 'rockchip,rk3562-orange' /proc/device-tree/compatible; then
+        ( . "$(dirname "$0")/device-profile.sh" && pen_matches && [ "$pen_wifi" = bes2600 ] ); then
         # The firmware manager owns this radio and may undo a raw link change.
         timeout -k 1 5 hal-wifi open >/dev/null 2>&1 || return 1
     else

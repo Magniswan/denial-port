@@ -54,6 +54,9 @@ for entry in entries:
     verify_chain(entry,public/"blocks")
     for part in entry["block"]["parts"]:
         require_blob(part["hash"] + ".tar.gz", part["hash"], part["size"])
+        if "zstd" in part:
+            z = part["zstd"]
+            require_blob(z["hash"] + ".tar.zst", z["hash"], z["size"])
     if "launcher" in entry:
         target = entry["launcher"]
         assert target["appid"] == "8001779591038452" and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", target["version"])

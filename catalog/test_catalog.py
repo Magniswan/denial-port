@@ -11,10 +11,50 @@ import unittest
 from check_device import check_device
 from server import resolve, verify_chain, store_report
 import sqlite3
-from profile_catalog import load_catalog, release_header
+from profile_catalog import load_catalog, release_header, device_files, validate_hardware
 
 
 class CatalogTest(unittest.TestCase):
+    def test_y02_excludes_orange_modules_and_matches_exact_firmware(self):
+        profiles, apps = load_catalog()
+        board = ["rockchip,rk3562-y02-v10", "rockchip,rk3562"]
+        target = check_device(profiles, apps, "aarch64", "5.10.160", board, "rk3562-y02-v10")
+        self.assertEqual(target["baseParts"], ["shared", "runtime", "desktop", "gpu-y02", "compositor", "shell-aot", "bluetooth-audio", "app-center", "desktop-tools", "device-session", "program"])
+        with self.assertRaises(ValueError):
+            check_device(profiles, apps, "aarch64", "5.10.160", board, kernel_build="#17")
+        self.assertEqual(check_device(profiles, apps, "aarch64", "5.10.160", board,
+                                      kernel_build=target["kernelBuild"]), target)
+        self.assertIn("gpu-orange", profiles["rk3562-orange-v10"]["baseParts"])
+        for kernel, ids in [("5.10.160", board[1:]), ("5.10.160-x", board),
+                            ("5.10.160", ["rockchip,rk3562-y02-v100"])]:
+            with self.assertRaises(ValueError):
+                check_device(profiles, apps, "aarch64", kernel, ids)
+
+    def test_profile_generates_supervisor_and_shell_for_new_board(self):
+        profiles, apps = load_catalog()
+        board = copy.deepcopy(profiles["rk3562-y02-v10"])
+        board.update(profile="fixture", compatible="vendor,fixture", kernelBuild="#9 SMP test")
+        board["hardware"].update(home="fixture-keys", wifi="generic")
+        with tempfile.TemporaryDirectory() as folder:
+            device_files(board, Path(folder))
+            header = (Path(folder)/"device-profile.h").read_text()
+            shell = (Path(folder)/"device-profile.sh").read_text()
+            for name in ("fixture-keys", "vendor,fixture", "#9 SMP test"):
+                self.assertIn(name, header)
+                self.assertIn(name, shell)
+            self.assertIn("pen_wifi=generic", shell)
+            self.assertIn("pen_systemPower=0", shell)
+            self.assertEqual(release_header(board, apps)["kernelBuild"], "#9 SMP test")
+        for field, value in (("home", "../unexpected"), ("systemPower", "yes"),
+                             ("gpu", "orange"), ("wifi", "other"), ("powerName", "$(x)")):
+            bad = copy.deepcopy(board)
+            bad["hardware"][field] = value
+            with self.assertRaises(ValueError):
+                validate_hardware(bad)
+        del board["kernelBuild"]
+        with self.assertRaises(ValueError):
+            validate_hardware(board)
+
     def test_changelog_refresh_preserves_sealed_release(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

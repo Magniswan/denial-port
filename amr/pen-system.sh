@@ -1,8 +1,8 @@
 #!/bin/sh
-# Fixed-action adapter for the profiled Orange firmware, used only by Denial.
+# Fixed-action adapter for the profiled pen firmware, used only by Denial.
 set -eu
-[ "$(uname -m)" = aarch64 ] && [ "$(uname -r)" = 5.10.160 ] &&
-    grep -q 'rockchip,rk3562-orange' /proc/device-tree/compatible && [ "$(id -u)" = 0 ] || exit 92
+. "$(dirname "$0")/device-profile.sh"
+pen_matches && [ "$pen_systemPower" = 1 ] && [ "$(id -u)" = 0 ] || exit 92
 
 available=yes
 if [ -r /data/cfg/ota_shm_data ]; then

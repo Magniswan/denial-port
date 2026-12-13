@@ -64,6 +64,21 @@ case "$app" in
         : >"$DENIAL_SETTINGS_LOG"
         bridge=${DENIAL_SETTINGS_GPU_DIR:-}
         gpu=${DENIAL_SETTINGS_GPU_LIBS:-}
+        if [ -n "$gpu" ] && [ -r "$gpu/libpen-mali-gbm-compat.so" ]; then
+            # Y02's g29p1 supplies Wayland EGL directly.
+            if (
+                unset LIBGL_ALWAYS_SOFTWARE __EGL_VENDOR_LIBRARY_FILENAMES LIBGL_DRIVERS_PATH
+                timeout -k 1 5 "$loader" --inhibit-cache --library-path "$gpu:$settings_libs" \
+                    "$DENIAL_SETTINGS_EGL_CHECK"
+            ) >"$XDG_RUNTIME_DIR/settings-egl-check.log" 2>&1; then
+                unset LIBGL_ALWAYS_SOFTWARE __EGL_VENDOR_LIBRARY_FILENAMES LIBGL_DRIVERS_PATH
+                export VK_DRIVER_FILES=/dev/null VK_ICD_FILENAMES=/dev/null
+                echo 'gpu=y02-wayland' >"$XDG_RUNTIME_DIR/settings-renderer"
+                exec "$loader" --inhibit-cache --library-path "$gpu:$settings_libs" "$settings" "$@"
+            fi
+            echo 'Y02 Wayland EGL probe failed' >&2
+            exit 1
+        fi
         if [ -n "$bridge" ] && [ -r "$bridge/libEGL.so.1" ] &&
            [ -r "$gpu/libwpe-mali-gbm-compat.so" ] &&
            [ -x "${DENIAL_SETTINGS_EGL_CHECK:-}" ]; then
@@ -150,6 +165,10 @@ case "$app" in
     piliplus)
         bundle=$desktop/opt/piliplus
         codec_path=$bundle/rk-codecs:
+        # Without the firmware MPP node use the normal mpv/FFmpeg libraries.
+        if [ -r "${DENIAL_SETTINGS_GPU_LIBS:-}/libpen-mali-gbm-compat.so" ] && [ ! -c /dev/mpp_service ]; then
+            codec_path=${desktop%/*}/components/mpv-2/lib:
+        fi
         gpu_requested=${PILIPLUS_GPU:-1}
         export PILIPLUS_PEN=1
         export PATH=$bundle/bin:$PATH
@@ -183,6 +202,21 @@ if [ "$app" = fluffychat ]; then "$bundle/bin/start-keyring"; fi
 bridge=${DENIAL_SETTINGS_GPU_DIR:-}
 gpu=${DENIAL_SETTINGS_GPU_LIBS:-}
 probe=${DENIAL_SETTINGS_EGL_CHECK:-}
+# g29p1 exposes Wayland EGL directly. Probe GTK before selecting it, and
+# keep the software path available without injecting Orange's vendor hooks.
+if [ "$gpu_requested" = 1 ] && [ "${FLUTTER_LINUX_RENDERER:-}" != software ] &&
+   [ -n "$gpu" ] && [ -r "$gpu/libpen-mali-gbm-compat.so" ] && [ -x "$probe" ]; then
+    if (
+        unset LIBGL_ALWAYS_SOFTWARE __EGL_VENDOR_LIBRARY_FILENAMES LIBGL_DRIVERS_PATH LD_PRELOAD
+        timeout -k 1 5 env GDK_GL=gles LD_LIBRARY_PATH="$gpu:$LD_LIBRARY_PATH" "$probe" --gtk
+    ) >"$XDG_RUNTIME_DIR/$app-egl.log" 2>&1; then
+        unset LIBGL_ALWAYS_SOFTWARE __EGL_VENDOR_LIBRARY_FILENAMES LIBGL_DRIVERS_PATH LD_PRELOAD
+        export GDK_GL=gles LD_LIBRARY_PATH=$gpu:$LD_LIBRARY_PATH
+        echo "DENIAL_FLUTTER app=$app selected=mali-gles"
+        exec "$bundle/$app" "$@"
+    fi
+    export FLUTTER_LINUX_RENDERER=software
+fi
 if [ "$gpu_requested" = 1 ] && [ "${FLUTTER_LINUX_RENDERER:-}" != software ] &&
    [ -n "$bridge" ] && [ -r "$bridge/libEGL.so.1" ] && [ -r "$bridge/libwayland-egl.so.1" ] &&
    [ -n "$gpu" ] && [ -r "$gpu/libwpe-mali-gbm-compat.so" ] &&

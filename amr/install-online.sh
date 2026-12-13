@@ -245,11 +245,15 @@ while read -r name hash size; do
     report check "$name" 0 "$size"
     if ! (cd "$cache" 2>/dev/null && test -f ready && sha256sum -c checksums >/dev/null 2>&1); then
         file="$root/downloads/$hash.part"
-        "$helper" fetch "$work/catalog.json" "$name" "$file"
+        format=$(DENIAL_ACCEPT_ZSTD=1 "$helper" fetch "$work/catalog.json" "$name" "$file")
         report install "$name" "$size" "$size"
         part="$work/unpack"
         mkdir "$part"
-        gzip -dc "$file" | tar -xf - -C "$part"
+        if [ "$format" = zstd ]; then
+            "$helper" unpack-zstd "$work/catalog.json" "$name" "$file.zst" | tar -xf - -C "$part"
+        else
+            gzip -dc "$file" | tar -xf - -C "$part"
+        fi
         if [ -f "$part/shared-links" ]; then
             while IFS="$(printf '\t')" read -r key rel; do
                 ln "$common/$key" "$part/tree/$rel"
@@ -259,7 +263,7 @@ while read -r name hash size; do
         touch "$part/ready"
         if [ -e "$cache" ]; then mv "$cache" "$work/old-$name"; fi
         mv "$part" "$cache"
-        rm -f "$file"
+        rm -f "$file" "$file.zst"
     fi
     if [ "$name" = shared ]; then common="$cache/tree"; else
         cp -al "$cache/tree/." "$tree/"

@@ -25,7 +25,9 @@ done
 jobs=$(nproc)
 jobs=$((jobs > 4 ? jobs - 4 : 1))
 export RUSTFLAGS="-L native=$native -C link-arg=-Wl,--allow-shlib-undefined"
+boards=$(cd "${DENIAL_CATALOG_SOURCE:-$root/catalog}" && python3 -c 'from profile_catalog import load_catalog; print(";".join(p["compatible"] for p in load_catalog()[0].values() if p.get("hardware",{}).get("sessionAuth")))')
+export DENIAL_PEN_BOARDS="$boards"
 cargo build --release --locked --target aarch64-unknown-linux-gnu \
     --no-default-features --features flutter --bin deniald -j "$jobs" \
     --manifest-path "$root/../denial/compositor/Cargo.toml"
-cp "$CARGO_TARGET_DIR/aarch64-unknown-linux-gnu/release/deniald" "$root/dist/deniald-panel-candidate"
+cp "$CARGO_TARGET_DIR/aarch64-unknown-linux-gnu/release/deniald" "${DENIAL_COMPOSITOR_OUT:-$root/dist/deniald-panel-candidate}"

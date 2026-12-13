@@ -81,14 +81,17 @@ setup_desktop_apps() {
         # Old launchers prepend the originally selected release to PATH.
         PATH=${PATH#"$desktop/bin:"}
     fi
-    if grep -aq 'rockchip,rk3562-orange-v10' /proc/device-tree/compatible; then
+    unset DENIAL_PEN_SESSION_AUTH DENIAL_PEN_VOLUME_HELPER
+    if [ "$pen_sessionAuth" = 1 ]; then
         export DENIAL_PEN_SESSION_AUTH=1
     fi
     if [ -x /usr/bin/sys_config ] && [ -x /usr/bin/hal-audio ] &&
        [ -x "$assets/pen-system-volume.sh" ] &&
-       grep -q 'rockchip,rk3562-orange-v10' /proc/device-tree/compatible; then
+       [ "$pen_volume" = firmware ]; then
         export DENIAL_PEN_VOLUME_HELPER=$assets/pen-system-volume.sh
     fi
+    # The browser's private EGL bridges require Orange's vendor hooks.
+    if [ "$pen_gpu" = y02 ]; then export DENIAL_WEB_RENDERER=software; fi
     export DENIAL_SETTINGS_EGL_CHECK=$assets/settings-egl-check
     export DENIAL_SETTINGS_GPU_DIR=$assets/settings-gpu
     export DENIAL_SETTINGS_GPU_LIBS=$MALI_LIB

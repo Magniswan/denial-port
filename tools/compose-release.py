@@ -9,20 +9,24 @@ import sys
 import tarfile
 import tempfile
 
-from part_archive import archive, finish_release, sha
+from part_archive import archive, blobs, finish_release, sha
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "catalog"))
 from profile_catalog import CATALOG, ID, load_catalog, names, release_header
 
 
-def pack_changed(name, folder, stage, shared_archive):
+def pack_changed(name, folder, stage, shared_archive, split_session=False):
     tree = folder / "tree"
     if not tree.is_dir():
         raise ValueError(f"{name} needs a tree/ directory")
-    if name == "program" and not all((tree / f).is_file() for f in
-                                     ("prepare-device.sh", "run-denial.sh", "display-session")):
-        raise ValueError("program is missing device preparation or desktop startup files")
-    with tempfile.TemporaryDirectory(dir=stage) as tmp:
+    required = {"program": ["prepare-device.sh", "run-denial.sh"]}
+    if split_session:
+        required["device-session"] = ["display-session", "device-profile.sh"]
+    else:
+        required["program"].append("display-session")
+    if any(not (tree / f).is_file() for f in required.get(name, [])):
+        raise ValueError(f"{name} is missing required desktop startup files")
+    with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp).resolve()
         shutil.copytree(tree, source / "tree", symlinks=True)
         linked = {}
@@ -59,10 +63,15 @@ def pack_changed(name, folder, stage, shared_archive):
 
 
 def reuse(part, source, stage):
+    for filename, meta in blobs(part):
+        reuse_blob(part["name"], filename, meta, source, stage)
+
+
+def reuse_blob(name, filename, part, source, stage):
     digest = part["hash"]
     if not re.fullmatch("[0-9a-f]{64}", digest):
-        raise ValueError(f"Invalid hash for {part['name']}")
-    blob = source / (digest + ".tar.gz")
+        raise ValueError(f"Invalid hash for {name}")
+    blob = source / filename
     if blob.stat().st_size != part["size"] or sha(blob) != digest:
         raise ValueError(f"Wrong size or digest for {blob}")
     target = stage / blob.name
@@ -73,7 +82,7 @@ def reuse(part, source, stage):
             shutil.copyfile(blob, target)
 
 
-def compose(catalog, profile_id, base, output, changed, reuse_device):
+def compose(catalog, profile_id, base, output, changed, reuse_device, zstd=False):
     profiles, apps = load_catalog(catalog)
     profile = profiles[profile_id]
     old = json.loads(base.read_bytes())
@@ -148,9 +157,14 @@ def compose(catalog, profile_id, base, output, changed, reuse_device):
         for name, part in ordered.items():
             if name in changed:
                 part.update(pack_changed(name, changed[name], stage,
-                                         base.parent / (parts["shared"]["hash"] + ".tar.gz")))
+                                         base.parent / (parts["shared"]["hash"] + ".tar.gz"),
+                                         "device-session" in profile["baseParts"]))
             else:
                 reuse(part, base.parent, stage)
+        if zstd:
+            from compact_parts import alternative
+            for part in ordered.values():
+                alternative(stage, part)
         release = release_header(profile, apps)
         release["parts"] = list(ordered.values())
         manifest = stage / "release.json"
@@ -165,6 +179,7 @@ if __name__ == "__main__":
     parser.add_argument("base", type=Path, help="release.json with adjacent immutable archives")
     parser.add_argument("output", type=Path)
     parser.add_argument("--catalog", type=Path, default=CATALOG)
+    parser.add_argument("--zstd", action="store_true", help="also emit Zstandard alternatives (Python 3.14+)")
     parser.add_argument("--part", action="append", default=[], metavar="ID=DIR")
     parser.add_argument("--reuse-device-part", action="append", default=[], metavar="ID")
     args = parser.parse_args()
@@ -175,6 +190,6 @@ if __name__ == "__main__":
             if key in changes:
                 raise ValueError(f"Duplicate --part {key}")
             changes[key] = Path(path)
-        compose(args.catalog, args.profile, args.base, args.output, changes, set(args.reuse_device_part))
+        compose(args.catalog, args.profile, args.base, args.output, changes, set(args.reuse_device_part), args.zstd)
     except (ValueError, KeyError, OSError) as error:
         parser.exit(1, f"{error}\n")

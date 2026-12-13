@@ -12,7 +12,7 @@ client() { timeout -k 1 4 wpa_cli -p "$control" -i "$iface" "$@"; }
 ok() { [ "$(client "$@")" = OK ]; }
 radio() {
     if [ -c /dev/bes2600 ] && command -v hal-wifi >/dev/null 2>&1 &&
-        grep -aq 'rockchip,rk3562-orange' /proc/device-tree/compatible; then
+        ( . "$(dirname "$0")/device-profile.sh" && pen_matches && [ "$pen_wifi" = bes2600 ] ); then
         timeout -k 1 5 hal-wifi "$1" >/dev/null 2>&1
     elif [ "$1" = open ]; then ip link set "$iface" up
     else ip link set "$iface" down; fi

@@ -4,6 +4,8 @@ set -o pipefail
 umask 077
 
 assets=$1
+. "$assets/device-profile.sh"
+pen_matches || { echo '设备或固件与桌面不匹配'; exit 92; }
 state=$2
 mode=$3
 runtime=$assets/runtime
@@ -89,7 +91,7 @@ if [ "$mode" = desktop ]; then
     # mount namespace. Start UPower before display-session isolates fonts.
     upower=$assets/services/upower-service.sh
     [ -x "$upower" ] || upower=$persist/services/upower-service.sh
-    if [ -x "$upower" ]; then
+    if [ "$pen_upower" = 1 ] && [ -x "$upower" ]; then
         DENIAL_UPOWER_STATE="$persist/services/upower-state" "$upower" start ||
             echo 'UPower 电池服务启动失败，请检查服务日志' >&2
     fi
@@ -176,7 +178,8 @@ if [ "${DENIAL_USE_STOCK_SHELL:-0}" != 1 ] && [ -s "$assets/denial-shell-aot.so"
 fi
 export DENIAL_COMPOSITOR_BINARY=$assets/denial-command.sh
 export DENIAL_PORT_COMPOSITOR=$denial DENIAL_PORT_LOADER=$loader DENIAL_PORT_LIBRARY_PATH=$library_path
-export DENIAL_PEN_SYSTEM_HELPER=$assets/pen-system.sh
+unset DENIAL_PEN_SYSTEM_HELPER
+if [ "$pen_systemPower" = 1 ]; then export DENIAL_PEN_SYSTEM_HELPER=$assets/pen-system.sh; fi
 chmod 700 "$DENIAL_COMPOSITOR_BINARY"
 # The launcher resolves current before starting us. Keep persistent font links
 # usable when a later update or app change prunes that physical release.
@@ -205,26 +208,30 @@ export LIBSEAT_BACKEND=${LIBSEAT_BACKEND:-builtin}
 export SEATD_VTBOUND=0
 unset DISPLAY WAYLAND_DISPLAY
 
-# Online releases carry a profile-matched driver. Older directory installs retain their local GPU runtime.
-DIR=
-for installed in "${DENIAL_GPU_RUNTIME_DIR:-$assets/gpu-runtime}" "$state/gpu-runtime"; do
-    [ -r "$installed/runtime/gpu-runtime.sh" ] || continue
-    if (cd "$installed" && sha256sum -c "$assets/flutter-gpu.sha256" >/dev/null 2>&1); then
-        DIR=$installed
-        break
+if [ "$pen_gpu" = y02 ]; then
+    . "$assets/y02-gpu.sh"
+else
+    # Online releases carry a profile-matched driver. Older directory installs retain their local GPU runtime.
+    DIR=
+    for installed in "${DENIAL_GPU_RUNTIME_DIR:-$assets/gpu-runtime}" "$state/gpu-runtime"; do
+        [ -r "$installed/runtime/gpu-runtime.sh" ] || continue
+        if (cd "$installed" && sha256sum -c "$assets/flutter-gpu.sha256" >/dev/null 2>&1); then
+            DIR=$installed
+            break
+        fi
+    done
+    if [ -z "$DIR" ]; then
+        echo 'Mali 驱动校验失败，请在 Denial 启动器中选择「下载 / 更新」'
+        exit 1
     fi
-done
-if [ -z "$DIR" ]; then
-    echo 'Mali 驱动校验失败，请在 Denial 启动器中选择「下载 / 更新」'
-    exit 1
+    VAR_DIR=$state
+    DRM=$card
+    WPE_GPU_MODE=required
+    WPE_GPU_MODE_FILE=/dev/null
+    WPE_FORCE_FULL_REPAINT_OVERRIDE_SET=0
+    . "$DIR/runtime/gpu-runtime.sh"
+    gpu_runtime_init
 fi
-VAR_DIR=$state
-DRM=$card
-WPE_GPU_MODE=required
-WPE_GPU_MODE_FILE=/dev/null
-WPE_FORCE_FULL_REPAINT_OVERRIDE_SET=0
-. "$DIR/runtime/gpu-runtime.sh"
-gpu_runtime_init
 . "$assets/touch-runtime.sh"
 . "$assets/desktop-runtime.sh"
 . "$assets/audio-runtime.sh"
@@ -271,8 +278,29 @@ fi
 diagnostic_stage desktop_setup
 setup_desktop_apps
 unset LD_LIBRARY_PATH LD_PRELOAD LIBGL_DRIVERS_PATH __EGL_VENDOR_LIBRARY_FILENAMES LIBGL_ALWAYS_SOFTWARE
-library_path=$assets/mali:$MALI_LIB:$library_path
-preload=$assets/mali/libEGL.so.1:$GPU_SHIM:$DIR/flutter/lib/libmali_egl_getdisplay_compat.so
+if [ "$pen_gpu" = y02 ]; then
+    unset GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE GBM_ALWAYS_SOFTWARE GBM_BACKEND
+    library_path=$MALI_LIB:$library_path
+    preload=$GPU_SHIM
+    # Check the actual compositor before the stock UI releases DRM master.
+    # No Flutter bundle and a zero duration select Denial's TEST_ONLY path.
+    diagnostic_stage y02_renderer
+    if ! (
+        unset DENIAL_OUTPUT_VIEWPORT
+        export RUST_LOG=info
+        timeout -k 2 8 "$loader" --inhibit-cache --preload "$preload" --library-path "$library_path" \
+            "$denial" --device "$card" --commit-seconds 0 --no-xwayland --no-polkit-agent
+    ) >"$XDG_RUNTIME_DIR/y02-renderer.log" 2>&1 ||
+        ! grep -Fq 'GL Renderer: "Mali-G52"' "$XDG_RUNTIME_DIR/y02-renderer.log" ||
+        ! grep -Fq 'atomic TEST_ONLY accepted' "$XDG_RUNTIME_DIR/y02-renderer.log"; then
+        echo 'Y02 Mali-G52 硬件渲染检查失败'
+        exit 1
+    fi
+    echo 'DENIAL_RENDERER Mali-G52 TEST_ONLY accepted'
+else
+    library_path=$assets/mali:$MALI_LIB:$library_path
+    preload=$assets/mali/libEGL.so.1:$GPU_SHIM:$DIR/flutter/lib/libmali_egl_getdisplay_compat.so
+fi
 
 diagnostic_stage firmware_handoff
 : >"$DENIAL_SESSION_READY"
@@ -291,7 +319,7 @@ done
 
 # Validate an atomic commit without changing scanout before opening the desktop.
 diagnostic_stage drm_commit
-if [ -z "${DENIAL_OUTPUT_VIEWPORT:-}" ]; then
+if [ "$pen_gpu" = orange ] && [ -z "${DENIAL_OUTPUT_VIEWPORT:-}" ]; then
     if ! timeout --foreground -k 2 8 "$loader" --inhibit-cache --preload "$preload" --library-path "$library_path" \
         "$denial" --device "$card" --commit-seconds 0 --no-xwayland --no-polkit-agent; then
         echo 'DRM 原子提交检查失败，正在恢复词典笔界面'
@@ -315,7 +343,7 @@ else
     start_audio
 fi
 activate_bluetooth "$bluetooth_journal"
-if grep -q 'rockchip,rk3562-orange-v10' /proc/device-tree/compatible &&
+if [ "$pen_ondemand" = 1 ] &&
     [ -w "$cpu_policy/scaling_governor" ] &&
     [ "$(cat "$cpu_policy/scaling_governor")" = performance ] &&
     grep -qw ondemand "$cpu_policy/scaling_available_governors"; then
@@ -325,7 +353,7 @@ if grep -q 'rockchip,rk3562-orange-v10' /proc/device-tree/compatible &&
 fi
 # This optional Buildroot ABI was verified on Orange. Other profiles continue
 # to use the normal system sensor service. Preserve the firmware's report state.
-if [ -z "${DENIAL_SENSOR_AXIS_DATA:-}" ] && [ -r /sys/kernel/gsensor/axis_data ] &&
+if [ "$pen_sensorSysfs" = 1 ] && [ -z "${DENIAL_SENSOR_AXIS_DATA:-}" ] && [ -r /sys/kernel/gsensor/axis_data ] &&
     [ -w /sys/kernel/gsensor/report_active ]; then
     sensor_report_original=$(cat /sys/kernel/gsensor/report_active)
     case "$sensor_report_original" in
