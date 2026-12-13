@@ -31,6 +31,14 @@ write_level() {
         timeout -k 1 5 "$audio" --volume_set="$value" >/dev/null
     fi
     timeout -k 1 2 "$sysconfig" spk_volume "$value" >/dev/null
+    # 桌面会话的播放走 PipeWire，固件音量不影响它；两边一起调才一致。
+    for socket in "$XDG_STATE_HOME"/../../run/pipewire.*/pulse/native \
+                  /userdisk/denial/run/pipewire.*/pulse/native; do
+        [ -S "$socket" ] || continue
+        if PULSE_SERVER="unix:$socket" timeout -k 1 2 pactl set-sink-volume @DEFAULT_SINK@ "$value%" >/dev/null 2>&1; then
+            break
+        fi
+    done
     if [ "$value" -gt 0 ]; then
         mkdir -p "${last%/*}"
         printf '%s\n' "$value" >"$last.next"

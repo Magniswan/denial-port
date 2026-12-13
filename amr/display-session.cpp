@@ -182,6 +182,39 @@ void restart_weston() {
   _exit(127);
 }
 
+// 侧边音量键：读固件音量后按 5 的步长调整，并交给 board 音量脚本落地
+// （脚本同时同步桌面 PipeWire 音量，固件音量只影响原厂应用）。
+int read_speaker_volume() {
+  FILE* pipe = popen("/usr/bin/sys_config spk_volume 2>/dev/null", "r");
+  if (!pipe) return -1;
+  int value = -1;
+  if (std::fscanf(pipe, "%d", &value) != 1) value = -1;
+  pclose(pipe);
+  return (value >= 0 && value <= 100) ? value : -1;
+}
+
+void set_speaker_volume(const char* assets, int value) {
+  if (!assets || !*assets) return;
+  const std::string script = std::string(assets) + "/pen-system-volume.sh";
+  if (access(script.c_str(), X_OK)) return;
+  pid_t child = fork();
+  if (child != 0) return;
+  const std::string level = std::to_string(value);
+  execl("/bin/sh", "sh", script.c_str(), "set", level.c_str(), (char*)nullptr);
+  _exit(127);
+}
+
+void adjust_speaker_volume(const char* assets, int delta) {
+  int current = read_speaker_volume();
+  if (current < 0) current = delta > 0 ? 0 : 100;
+  int next = current + delta;
+  if (next < 0) next = 0;
+  if (next > 100) next = 100;
+  if (next == current) return;
+  set_speaker_volume(assets, next);
+  std::fprintf(stderr, "DENIAL_VOLUME %d -> %d\n", current, next);
+}
+
 bool wait_dead(const Process& p, int timeout_ms) {
   long long deadline = now_ms() + timeout_ms;
   while (alive(p) && now_ms() < deadline) usleep(20000);
@@ -525,6 +558,10 @@ int main(int argc, char** argv) {
           std::fprintf(stderr, "DENIAL_SESSION_HOME\n");
           reason = "home_key";
           stopping = 1;
+        } else if (active && input.fd == home && event.type == EV_KEY &&
+                   (event.code == KEY_VOLUMEUP || event.code == KEY_VOLUMEDOWN) &&
+                   event.value == 1) {
+          adjust_speaker_volume(argc > 3 ? argv[3] : "", event.code == KEY_VOLUMEUP ? 5 : -5);
         } else if (active && input.fd == power && event.type == EV_KEY &&
                    event.code == KEY_POWER && (event.value == 0 || event.value == 1)) {
           const unsigned char key = static_cast<unsigned char>(event.value);
