@@ -77,8 +77,23 @@ write_level() {
     fi
     read_level
 }
+# 读桌面会话当前音量（PipeWire sink），触屏/设置里调过之后按键要用它做基准
+read_desktop_level() {
+    for socket in /userdisk/denial/run/pipewire.*/pulse/native; do
+        [ -S "$socket" ] || continue
+        level=$(PULSE_SERVER="unix:$socket" timeout -k 1 2 pactl list sinks 2>/dev/null |
+            sed -n 's/.*Volume:[^%]*\([0-9][0-9]*\)%.*/\1/p' | head -1)
+        case "$level" in ''|*[!0-9]*) continue ;; esac
+        [ "$level" -le 100 ] || continue
+        printf '%s\n' "$level"
+        return 0
+    done
+    return 1
+}
+
 case "${1:-}" in
     get) read_level ;;
+    get-desktop) read_desktop_level ;;
     set) [ "$#" = 2 ] || exit 64; write_level "$2" ;;
     toggle)
         current=$(read_level)

@@ -206,7 +206,21 @@ void set_speaker_volume(const char* assets, int value) {
 
 // 固件音量是异步写入的（hal-audio 约 2 秒），这里用本地缓存做步进，
 // 否则快速连按时每次都会读到旧值，表现为"按了但加不上去"。
+int read_desktop_volume(const char* assets) {
+  if (!assets || !*assets) return -1;
+  const std::string script = std::string(assets) + "/pen-system-volume.sh get-desktop";
+  FILE* pipe = popen(script.c_str(), "r");
+  if (!pipe) return -1;
+  int value = -1;
+  if (std::fscanf(pipe, "%d", &value) != 1) value = -1;
+  pclose(pipe);
+  return (value >= 0 && value <= 100) ? value : -1;
+}
+
 void adjust_speaker_volume(const char* assets, int delta, int& cached) {
+  // 触屏或设置里调过音量时，缓存是旧的；以桌面音量为准做步进
+  const int desktop = read_desktop_volume(assets);
+  if (desktop >= 0) cached = desktop;
   if (cached < 0) cached = delta > 0 ? 0 : 100;
   int next = cached + delta;
   if (next < 0) next = 0;
