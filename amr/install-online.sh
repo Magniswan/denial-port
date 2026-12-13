@@ -206,15 +206,13 @@ verified_installation() {
         cmp -s "$1/installed.parts" "$work/parts" &&
         [ "$("$helper" id "$1/catalog.json")" = "$id" ] &&
         (cd "$1" && sha256sum -c installation.sha256 >/dev/null 2>&1 &&
-            while IFS="$(printf '\t')" read -r path link; do
-                [ "$(readlink "$path")" = "$link" ] || exit 1
-            done <installation.links)
+            "$helper" check-links "$1")
 }
 select_release() {
     ln -s "$1" "$work/next"
     mv -Tf "$work/next" "$root/current"
     prune_releases
-    rm -f "$root/browse-catalog.json"
+    if [ "$mode" != remove ]; then rm -f "$root/browse-catalog.json"; fi
     if [ "$mode" = remove ]; then echo '已从当前桌面移除，应用数据已保留'
     else echo '安装完成，可以离线启动桌面'; fi
 }
@@ -274,7 +272,7 @@ while read -r name hash size; do
     report ready "$name" 0 0
 done <"$work/parts"
 report configure - 0 0
-(cd "$tree" && find . -type l | while IFS= read -r path; do printf '%s\t%s\n' "$path" "$(readlink "$path")"; done) >"$tree/installation.links"
+"$helper" list-links "$tree" >"$tree/installation.links"
 test -x "$tree/run-denial.sh" && test -x "$tree/display-session"
 sh "$tree/prepare-device.sh" "$tree" "$root" "$legacy"
 if [ ! -f "$root/.migration-complete" ]; then

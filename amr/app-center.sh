@@ -46,8 +46,18 @@ esac
 # install selects the requested app and refreshes existing packages by hash.
 if [ "$mode" = update ]; then mode=install; fi
 "$kit/install-online.sh" "$kit" "$root" "$mode" "$root" "$id"
+printf 'DENIAL_TASK sync - 0 0 0 0 0 0\n'
 exec 8>"$root/install.lock"
 flock 8
 release=$(selected_release)
 . "$kit/../desktop-runtime.sh"
 sync_catalog_app_entries "$release/desktop-apps" "$XDG_RUNTIME_DIR/denial-bin"
+
+# Return the committed state under the same lock. Older clients still request list.
+catalog=$release/catalog.json
+if [ -f "$root/browse-catalog.json" ] && "$kit/denial-fetch" match "$root/browse-catalog.json" >/dev/null 2>&1; then
+    catalog=$root/browse-catalog.json
+fi
+if rows=$("$kit/denial-fetch" center-apps "$catalog" "$release" ""); then
+    printf 'DENIAL_APPS %s\n' "$rows"
+fi

@@ -5,7 +5,7 @@
   "kernel": "5.10.160",
   "compatible": "rockchip,rk3562-orange-v10",
   "protocol": 1,
-  "version": "0.1.51",
+  "version": "0.1.52",
   "baseParts": [
     "shared",
     "runtime",

@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -427,6 +428,7 @@ func attempt(m Mirror, p Part, path string) error {
 
 // Keep stdout available for the launcher's filename and the catalog commands.
 type transferProgress struct {
+	onProgress                func()
 	part                      Part
 	done                      int64
 	last                      time.Time
@@ -458,6 +460,9 @@ func (p *transferProgress) report() {
 
 func (p *transferProgress) Write(data []byte) (int, error) {
 	p.done += int64(len(data))
+	if len(data) > 0 && p.onProgress != nil {
+		p.onProgress()
+	}
 	if p.done == p.part.Size || time.Since(p.last) >= 100*time.Millisecond {
 		p.report()
 	}
@@ -465,6 +470,10 @@ func (p *transferProgress) Write(data []byte) (int, error) {
 }
 
 func downloadFile(m Mirror, p Part, path, filename string) error {
+	return downloadWithIdleTimeout(m, p, path, filename, 20*time.Second)
+}
+
+func downloadWithIdleTimeout(m Mirror, p Part, path, filename string, idle time.Duration) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
@@ -496,7 +505,9 @@ func downloadFile(m Mirror, p Part, path, filename string) error {
 		}
 		cl := client(m.Pin)
 		defer cl.CloseIdleConnections()
-		resp, err := cl.Do(req)
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		resp, err := cl.Do(req.WithContext(ctx))
 		if err != nil {
 			return err
 		}
@@ -519,7 +530,14 @@ func downloadFile(m Mirror, p Part, path, filename string) error {
 			}
 		}
 		progress.report()
+		// Give the next mirror the partial file if this response stops delivering bytes.
+		timer := time.AfterFunc(idle, cancel)
+		defer timer.Stop()
+		progress.onProgress = func() { timer.Reset(idle) }
 		if _, err = io.CopyN(io.MultiWriter(f, h, progress), resp.Body, p.Size-n); err != nil {
+			if ctx.Err() != nil {
+				return errors.New("下载长时间无响应")
+			}
 			return err
 		}
 	} else {
@@ -668,7 +686,72 @@ func startBackground(cmd *exec.Cmd) error {
 	return cmd.Start()
 }
 
+// Preserve the find-style ./path<TAB>target format without spawning
+// readlink for every library. Old manifests may use any traversal order.
+func installationLinks(root string, check bool) error {
+	expected := make(map[string]string)
+	if check {
+		data, err := os.ReadFile(filepath.Join(root, "installation.links"))
+		if err != nil {
+			return err
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if line == "" {
+				continue
+			}
+			path, target, ok := strings.Cut(line, "\t")
+			if !ok || target == "" || expected[path] != "" {
+				return errors.New("invalid link manifest")
+			}
+			expected[path] = target
+		}
+	}
+	var output strings.Builder
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&os.ModeSymlink == 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		link, err := os.Readlink(path)
+		if err != nil {
+			return err
+		}
+		key := "./" + rel
+		if strings.ContainsAny(key+link, "\t\n") {
+			return errors.New("invalid installation link")
+		}
+		if check {
+			if expected[key] != link {
+				return fmt.Errorf("unexpected link: %s", key)
+			}
+			delete(expected, key)
+		} else {
+			fmt.Fprintf(&output, "%s\t%s\n", key, link)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(expected) != 0 {
+		return errors.New("missing installation link")
+	}
+	if !check {
+		_, err = io.WriteString(os.Stdout, output.String())
+	}
+	return err
+}
+
 func run(a []string) error {
+	if len(a) == 3 && (a[1] == "list-links" || a[1] == "check-links") {
+		return installationLinks(a[2], a[1] == "check-links")
+	}
 	if len(a) == 5 && a[1] == "assist-worker" {
 		return assistWorker(a[2], a[3], a[4])
 	}

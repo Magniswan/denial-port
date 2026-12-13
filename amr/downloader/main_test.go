@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOfflineProfileSelection(t *testing.T) {
@@ -270,5 +271,47 @@ func TestPinnedKernelBuild(t *testing.T) {
 	r.KernelBuild = ""
 	if !d.matches(r) {
 		t.Fatal("legacy release stopped matching")
+	}
+}
+
+func TestInstallationLinks(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "a b")
+	if err := os.WriteFile(filepath.Join(root, "installation.links"), []byte("./a b\t../lib\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if installationLinks(root, true) == nil {
+		t.Fatal("missing link accepted")
+	}
+	if err := os.Symlink("../lib", path); err != nil {
+		t.Fatal(err)
+	}
+	if err := installationLinks(root, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../extra", filepath.Join(root, "extra")); err != nil {
+		t.Fatal(err)
+	}
+	if installationLinks(root, true) == nil {
+		t.Fatal("extra link accepted")
+	}
+}
+
+func TestStalledBodyKeepsResumeOffset(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("abc"))
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(3 * time.Second):
+		}
+	}))
+	defer server.Close()
+	mirror := Mirror{URL: server.URL, Pin: fmt.Sprintf("%x", sha256.Sum256(server.Certificate().Raw))}
+	path := filepath.Join(t.TempDir(), "partial")
+	err := downloadWithIdleTimeout(mirror, Part{Name: "runtime", Size: 6, Hash: sum([]byte("abcdef"))}, path, "test", 150*time.Millisecond)
+	data, _ := os.ReadFile(path)
+	if err == nil || !strings.Contains(err.Error(), "无响应") || string(data) != "abc" {
+		t.Fatalf("%v: %q", err, data)
 	}
 }
