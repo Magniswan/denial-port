@@ -29,7 +29,10 @@ def validate_hardware(p):
             or p["arch"] != "aarch64"
             or {k for k in p["baseParts"] if k.startswith("gpu-")} != {"gpu-" + h["gpu"]}
             or not {"program", "device-session", "compositor", "gpu-" + h["gpu"]} <= set(p["deviceParts"])
-            or (h["gpu"] == "y02" and not p.get("kernelBuild"))
+            # Only the Y02 V10 recipe has a build-independent GPU preflight.
+            or (h["gpu"] == "y02" and not p.get("kernelBuild")
+                and (p["profile"], p["compatible"], p["kernel"]) !=
+                ("rk3562-y02-v10", "rockchip,rk3562-y02-v10", "5.10.160"))
             or ("kernelBuild" in p and not re.fullmatch(r"[A-Za-z0-9 #:+._-]{1,180}",p["kernelBuild"]))):
         raise ValueError("Invalid hardware recipe: " + p["profile"])
 

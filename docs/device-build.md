@@ -12,7 +12,7 @@
 
 | 配置 | 含义 |
 | --- | --- |
-| gpu | 对应 gpu-orange 或 gpu-y02 分包，同时决定准备脚本、驱动装卸和验证方式。Y02 需要完整 kernelBuild 和九个固定哈希的驱动文件 |
+| gpu | 对应 gpu-orange 或 gpu-y02 分包，同时决定准备脚本、驱动装卸和验证方式。gpu-y02 校验九个文件的哈希和四个模块的 vermagic。仅 Y02 V10 的 5.10.160 配置可省略 kernelBuild，其他复用该驱动的板型仍需指定完整构建号 |
 | home、power、powerName | Home 输入名及 by-path 名、电源 by-path 名和输入设备名 |
 | wifi、volume | bes2600 或 generic，firmware 或 none。音量曲线还需固件文件哈希匹配 |
 | systemPower、upower、sensorSysfs | 分别开放系统关机重启、随包电池服务、固件传感器节点接管 |
@@ -25,7 +25,7 @@
 
 ```sh
 python3 catalog/check_device.py aarch64 5.10.160 rockchip,rk3562-y02-v10 rockchip,rk3562 \
-  --expect rk3562-y02-v10 --kernel-build '#18 SMP Tue Jul 28 18:14:54 CST 2026'
+  --expect rk3562-y02-v10
 
 mkdir -p build/device/arm
 DENIAL_COMPOSITOR_OUT="$PWD/build/device/deniald" sh tools/build-compositor-local.sh

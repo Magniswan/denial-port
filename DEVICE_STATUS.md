@@ -2,7 +2,7 @@
 
 新增板型或固件请先看[适配规范](docs/device-porting.md)，复制[验收记录模板](docs/device-record.md)。在下表登记板型、固件、profile 或待识别状态，链接记录，分开写仓库配置、线上版本和真机结论。下方历史结果仅对应记录当时的版本。
 
-截至 2026-12-13，本地设备目录收录两个板型，Y02 的应用处于开放测试阶段。版本取自仓库内的发布配置。表中每项实测只适用于写明的固件、功能和版本。 [设备配置](catalog/profiles/) · [启动器版本](amr/package.json) · [历次适配记录](docs/port-history.md)
+截至 2026-12-14，本地设备目录收录两个板型，Y02 的应用处于开放测试阶段。版本取自仓库内的发布配置。表中每项实测只适用于写明的固件、功能和版本。 [设备配置](catalog/profiles/) · [启动器版本](amr/package.json) · [历次适配记录](docs/port-history.md)
 
 2026-12-13 桌面 0.1.51、启动器 0.1.43 适配两个板型，尚未在物理设备上验收本版。两款设备均通过模拟安装、QEMU AOT 加载和音频程序版本检查。Orange 通过 0.1.50 升级保留应用与设置、应用中心和离线修复测试。Y02 另开放五款可选应用，关闭未验收的系统电源操作、UPower 与传感器 sysfs 接管。历史真机结果继续按原版本记录。见[构建与验收](docs/device-build.md)。
 
@@ -10,8 +10,8 @@
 
 | 设备及系统 | 目录与安装器 | 已有实机记录 | 下一项验收 |
 | --- | --- | --- | --- |
-| [RK3562 Y02 V10 / Popcorn](docs/devices/rk3562-y02-v10.md)，Linux 5.10.160 #18 | 0.1.51 使用独立 GPU 分包，0.1.50 曾在一台 #18 真机私有安装 | Flutter 与合成器 Mali-G52 GLES 3.2、PipeWire、模拟熄屏唤醒与 Home 返回已验证 | 实体触控、按键、旋转和音频回放 |
-| RK3562 Orange V10，`rockchip,rk3562-orange-v10`，aarch64，Linux 5.10.160，glibc 2.36 | 桌面 0.1.51，Falcon AMR 0.1.43，`falcon-aarch64-glibc` | 0.1.44 复用 0.1.41 的全部 14 个原始分包，逐包长度及 SHA-256 一致，发布序号递增为 20。 | 在安装器选择「修复框架」，验证重新进入桌面、蓝牙耳机输出和既有应用。[profile](catalog/profiles/rk3562-orange-v10.json) |
+| [RK3562 Y02 V10 / Popcorn](docs/devices/rk3562-y02-v10.md)，Linux 5.10.160 | [桌面 0.1.54](docs/releases/0.1.54.md)，Falcon AMR 0.1.44，按板型和内核发布号匹配 | 0.1.50 在一台 #18 真机上验证了 Mali-G52 GLES 3.2、PipeWire、模拟熄屏唤醒与 Home 返回 | 其他内核构建的驱动装卸、首帧、触控和退出恢复 |
+| RK3562 Orange V10，`rockchip,rk3562-orange-v10`，aarch64，Linux 5.10.160，glibc 2.36 | 桌面 0.1.53，Falcon AMR 0.1.44，`falcon-aarch64-glibc` | 0.1.44 复用 0.1.41 的全部 14 个原始分包，逐包长度及 SHA-256 一致，发布序号递增为 20。 | 在安装器选择「修复框架」，验证重新进入桌面、蓝牙耳机输出和既有应用。[profile](catalog/profiles/rk3562-orange-v10.json) |
 
 2026-12-09 用户反馈 0.1.43 浏览器启动失败、已连接耳机无法选择为输出设备后，线上目录回退到 0.1.41 的运行内容，并以 0.1.44 发布以兼容安装器的发布历史校验。应用目录恢复为 LocalSend、PiliPlus、YetEaseMusic 和 FluffyChat，音频使用 PulseAudio / BlueALSA。真机验收待设备重新连接。
 

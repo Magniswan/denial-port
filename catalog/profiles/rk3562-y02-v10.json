@@ -5,7 +5,7 @@
   "kernel": "5.10.160",
   "compatible": "rockchip,rk3562-y02-v10",
   "protocol": 1,
-  "version": "0.1.52",
+  "version": "0.1.54",
   "baseParts": [
     "shared",
     "runtime",
@@ -48,6 +48,5 @@
     "ondemand": false,
     "hynitronWake": false,
     "sensorSysfs": false
-  },
-  "kernelBuild": "#18 SMP Tue Jul 28 18:14:54 CST 2026"
+  }
 }

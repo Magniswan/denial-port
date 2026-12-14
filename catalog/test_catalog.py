@@ -15,15 +15,18 @@ from profile_catalog import load_catalog, release_header, device_files, validate
 
 
 class CatalogTest(unittest.TestCase):
-    def test_y02_excludes_orange_modules_and_matches_exact_firmware(self):
+    def test_y02_excludes_orange_modules_and_matches_across_builds(self):
         profiles, apps = load_catalog()
         board = ["rockchip,rk3562-y02-v10", "rockchip,rk3562"]
         target = check_device(profiles, apps, "aarch64", "5.10.160", board, "rk3562-y02-v10")
         self.assertEqual(target["baseParts"], ["shared", "runtime", "desktop", "gpu-y02", "compositor", "shell-aot", "bluetooth-audio", "app-center", "desktop-tools", "device-session", "program"])
-        with self.assertRaises(ValueError):
-            check_device(profiles, apps, "aarch64", "5.10.160", board, kernel_build="#17")
-        self.assertEqual(check_device(profiles, apps, "aarch64", "5.10.160", board,
-                                      kernel_build=target["kernelBuild"]), target)
+        self.assertNotIn("kernelBuild", release_header(target, apps))
+        for build in ("#17 SMP test", "#18 SMP Tue Jul 28 18:14:54 CST 2026"):
+            self.assertEqual(check_device(profiles, apps, "aarch64", "5.10.160", board,
+                                          kernel_build=build), target)
+        for field, value in (("profile", "fixture"), ("compatible", "vendor,fixture"), ("kernel", "5.10.161")):
+            with self.assertRaises(ValueError):
+                validate_hardware({**target, field: value})
         self.assertIn("gpu-orange", profiles["rk3562-orange-v10"]["baseParts"])
         for kernel, ids in [("5.10.160", board[1:]), ("5.10.160-x", board),
                             ("5.10.160", ["rockchip,rk3562-y02-v100"])]:
@@ -35,6 +38,9 @@ class CatalogTest(unittest.TestCase):
         board = copy.deepcopy(profiles["rk3562-y02-v10"])
         board.update(profile="fixture", compatible="vendor,fixture", kernelBuild="#9 SMP test")
         board["hardware"].update(home="fixture-keys", wifi="generic")
+        with self.assertRaisesRegex(ValueError, "内核构建号不匹配"):
+            check_device({"fixture": board}, apps, "aarch64", board["kernel"],
+                         [board["compatible"]], kernel_build="#17")
         with tempfile.TemporaryDirectory() as folder:
             device_files(board, Path(folder))
             header = (Path(folder)/"device-profile.h").read_text()
