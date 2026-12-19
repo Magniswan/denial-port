@@ -22,6 +22,15 @@
       <div v-if="busy && transfer" class="button secondary" @click="stop"><text class="secondary-text">{{ stopping ? '正在停止' : '停止' }}</text></div>
     </div>
     </div>
+    <div v-else-if="view === 'feedback' || view === 'donate'" :class="compact ? 'scan column' : 'scan'">
+      <image v-if="view === 'feedback'" class="qr" src="assets/feedback.png" resize="contain" />
+      <image v-else class="qr" src="assets/donate.png" resize="contain" />
+      <div class="scan-copy">
+        <text class="detail-title">{{ view === 'feedback' ? '意见反馈' : '捐赠支持' }}</text>
+        <text class="assist-body">{{ view === 'feedback' ? '用手机扫码填写问题或建议' : '用手机扫码自愿捐赠，不影响使用' }}</text>
+        <div class="button secondary" @click="back"><text class="secondary-text">返回</text></div>
+      </div>
+    </div>
     <div v-else-if="view === 'assist'" class="details">
       <div class="brand">
         <div :class="assist.state === 'closed' || assistError ? 'warning' : 'accent'"></div>
@@ -51,6 +60,10 @@
             <div v-if="available && installed" class="button secondary" @click="updateFramework"><text class="secondary-text">更新框架</text></div>
             <div v-if="available" class="button secondary" @click="run('launcher')"><text class="secondary-text">更新启动器</text></div>
             <div v-if="available" class="button secondary" @click="show('history')"><text class="secondary-text">更新日志</text></div>
+          </div>
+          <div v-if="available" class="actions">
+            <div class="button secondary" @click="show('feedback')"><text class="secondary-text">意见反馈</text></div>
+            <div class="button support" @click="show('donate')"><text class="secondary-text">捐赠支持</text></div>
           </div>
           <div v-if="available" class="rotation">
             <text class="summary">屏幕方向（退出桌面后重新进入生效）</text>
@@ -122,6 +135,9 @@ export default manager
 .message { margin-top: 5px; color: #e5f1ec; font-size: 15px; lines: 2; text-overflow: ellipsis; }
 .rotation { flex-direction: column; align-items: flex-start; }
 .actions { flex-direction: row; align-items: flex-start; }
+.scan { flex-direction: row; align-items: center; justify-content: center; }
+.qr { width: 156px; height: 156px; }
+.scan-copy { margin-left: 18px; margin-top: 6px; align-items: flex-start; }
 .column { flex-direction: column; }
 .button { min-width: 105px; height: 42px; padding: 0px 14px; margin-right: 8px; margin-top: 4px; align-items: center; justify-content: center; border-radius: 8px; }
 .primary { background-color: #b1e8ce; }
