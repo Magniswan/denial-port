@@ -42,6 +42,9 @@ portrait = run(profile(), orientation='portrait')
 assert portrait.stdout.splitlines()[0] == '107,0,266,960,0'
 assert portrait.stdout.splitlines()[1] == matrix  # orientation cannot change calibration
 assert run(profile(), orientation='landscape').stdout == result.stdout
+for angle in ('0', '90', '180', '270'):
+    assert run(profile(), orientation=angle).stdout.splitlines() == [
+        '107,0,266,960,' + angle, matrix]
 assert run(profile(), orientation='invalid').returncode != 0
 assert run(profile(width=480, height=960, xoffset=0, yoffset=0,
                    direction=0), orientation='landscape').stdout.splitlines()[0] == '0,0,480,960,270'

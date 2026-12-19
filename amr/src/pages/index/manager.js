@@ -1,4 +1,4 @@
-import { start, poll, cancel, log, statusResult, detailsResult, launcherResult } from 'denial_port'
+import { start, poll, cancel, log, statusResult, detailsResult, launcherResult, rotation, setRotation } from 'denial_port'
 import { displayLayout } from '../../layout.js'
 import fallbackNotes from '../../changelog.json'
 
@@ -20,6 +20,7 @@ export default {
     return { compact: layout.compact, durationIndex: 1, assist: { state: 'closed' }, assistActive: false, assistTimer: null, hidden: false,
       assistError: '', seconds: 0, refreshIn: 0, ending: false, state: '', version: '', launcherVersion: '', message: '',
       frameworkUpdate: '', launcherUpdate: '', applyDeadline: 0, launcherFailure: '',
+      rotation: '',
       detailWidth: (layout.viewport || 750) - 56, detailHeight: Math.max(70, (layout.height || 200) - (layout.compact ? 260 : 112)),
       view: 'home', notes: fallbackNotes, noteIndex: 0, space: null, clearData: false, notice: '',
       operation: '', busy: false, stopping: false, openOnReady: false, checked: false, queued: '', percent: null, timer: null }
@@ -84,6 +85,25 @@ export default {
       this.view = 'home'
       this.run('update')
     },
+    readRotation() {
+      try {
+        this.rotation = rotation(this.denialWorkspace || globalThis.$workspace) || ''
+      } catch (error) {
+        this.rotation = ''
+      }
+    },
+
+    setRotation(value) {
+      const workspace = this.denialWorkspace || globalThis.$workspace
+      try {
+        setRotation(workspace, value)
+        this.rotation = value
+        this.message = '屏幕方向已保存，退出桌面后重新进入生效'
+      } catch (error) {
+        this.message = '无法保存屏幕方向'
+      }
+    },
+
     repair() {
       this.view = 'home'
       this.run('repair')
@@ -179,6 +199,7 @@ export default {
       if (!this.available) return
       this.view = view
       this.notice = ''
+      if (view === 'more') this.readRotation()
       if (view === 'history') { this.noteIndex = 0; this.run('history') }
       if (view === 'storage' || view === 'uninstall') { this.space = null; this.run('storage') }
     },

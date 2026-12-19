@@ -354,6 +354,88 @@ static JSValue launcher_result(JSContext *ctx, JSValueConst self, int argc, JSVa
     return JS_NewString(ctx, access(path, F_OK) == 0 ? "installed" : "");
 }
 
+static int rotation_value_ok(const char *value)
+{
+    return value && (!strcmp(value, "0") || !strcmp(value, "90") ||
+                     !strcmp(value, "180") || !strcmp(value, "270") ||
+                     !strcmp(value, "portrait") || !strcmp(value, "firmware"));
+}
+
+static int rotation_paths(JSContext *ctx, JSValueConst *argv, char root[PATH_MAX],
+                          char conf[PATH_MAX], char temp[PATH_MAX])
+{
+    char workspace[PATH_MAX], assets[PATH_MAX];
+    return resolve_dir(ctx, argv[0], workspace) &&
+           append_path(assets, workspace, "assets") && install_root(assets, root) &&
+           append_path(conf, root, "hardware.conf") &&
+           append_path(temp, root, "hardware.conf.XXXXXX");
+}
+
+static JSValue current_rotation(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self;
+    char root[PATH_MAX], conf[PATH_MAX], temp[PATH_MAX], line[512], found[32] = {0};
+    if (argc < 1 || !rotation_paths(ctx, argv, root, conf, temp))
+        return JS_ThrowInternalError(ctx, "Falcon 未提供应用目录");
+    FILE *input = fopen(conf, "r");
+    if (input) {
+        const char *prefix = "DENIAL_PANEL_ORIENTATION=";
+        while (fgets(line, sizeof(line), input)) {
+            if (strncmp(line, prefix, strlen(prefix))) continue;
+            char *value = line + strlen(prefix);
+            value[strcspn(value, "\r\n")] = 0;
+            if (rotation_value_ok(value)) snprintf(found, sizeof(found), "%s", value);
+        }
+        fclose(input);
+    }
+    return JS_NewString(ctx, found);
+}
+
+static JSValue set_rotation(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self;
+    char root[PATH_MAX], conf[PATH_MAX], temp[PATH_MAX], line[512];
+    if (argc < 2 || !JS_IsString(argv[1]) ||
+        !rotation_paths(ctx, argv, root, conf, temp))
+        return JS_ThrowInternalError(ctx, "Falcon 未提供应用目录");
+    const char *value = JS_ToCString(ctx, argv[1]);
+    if (!value) return JS_EXCEPTION;
+    int ok = rotation_value_ok(value);
+    if (ok) {
+        /* 只替换方向这一行，其它 hardware.conf 配置原样保留。 */
+        FILE *input = fopen(conf, "r");
+        if (!input && errno != ENOENT) {
+            JS_FreeCString(ctx, value);
+            return JS_ThrowInternalError(ctx, "无法读取屏幕配置");
+        }
+        int fd = mkstemp(temp);
+        FILE *output = fd < 0 ? NULL : fdopen(fd, "w");
+        if (!output && fd >= 0) close(fd);
+        ok = output != NULL;
+        if (ok && input) {
+            while (fgets(line, sizeof(line), input))
+                if (strncmp(line, "DENIAL_PANEL_ORIENTATION=", 25)) {
+                    if (fputs(line, output) == EOF) ok = 0;
+                    if (!strchr(line, '\n') && feof(input)) fputc('\n', output);
+                }
+            if (ferror(input)) ok = 0;
+        }
+        if (input) fclose(input);
+        if (ok) {
+            fprintf(output, "DENIAL_PANEL_ORIENTATION=%s\n", value);
+            ok = !ferror(output);
+            if (fclose(output)) ok = 0;
+            if (ok) ok = rename(temp, conf) == 0;
+            output = NULL;
+        }
+        if (output) fclose(output);
+        if (!ok && fd >= 0) remove(temp);
+    }
+    JS_FreeCString(ctx, value);
+    if (!ok) return JS_ThrowInternalError(ctx, "无法保存屏幕方向");
+    return JS_UNDEFINED;
+}
+
 static const JSCFunctionListEntry exports[] = {
     JS_CFUNC_DEF("displayConfig", 0, display_config),
     JS_CFUNC_DEF("statusResult", 0, status_result),
@@ -363,6 +445,8 @@ static const JSCFunctionListEntry exports[] = {
     JS_CFUNC_DEF("poll", 0, poll),
     JS_CFUNC_DEF("cancel", 0, cancel),
     JS_CFUNC_DEF("log", 0, log_tail),
+    JS_CFUNC_DEF("rotation", 1, current_rotation),
+    JS_CFUNC_DEF("setRotation", 2, set_rotation),
 };
 
 static int init(JSContext *ctx, JSModuleDef *module)

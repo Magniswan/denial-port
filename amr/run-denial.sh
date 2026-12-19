@@ -7,6 +7,8 @@ assets=$1
 . "$assets/device-profile.sh"
 pen_matches || { echo '设备或固件与桌面不匹配'; exit 92; }
 state=$2
+export DENIAL_PANEL_CONFIG="$state/hardware.conf"
+DENIAL_PANEL_ORIENTATION=${DENIAL_PANEL_ORIENTATION:-${pen_orientation:-portrait}}
 mode=$3
 runtime=$assets/runtime
 if [ "$mode" = session ]; then
@@ -246,6 +248,7 @@ cleanup_session() {
     if [ -n "${sensor_report_original:-}" ]; then
         printf '%s\n' "$sensor_report_original" >/sys/kernel/gsensor/report_active || :
     fi
+    if [ -n "${volume_worker:-}" ]; then stop_volume_keys; fi
     stop_audio
     stop_pipewire
     restore_bluetooth "${bluetooth_journal:-}"
@@ -337,12 +340,18 @@ bluetooth_journal=${DENIAL_SESSION_RELEASED%/*}/bluetooth
 prepare_bluetooth "$bluetooth_journal"
 diagnostic_stage audio_setup
 if [ -x "$assets/bluetooth-audio/bin/pipewire" ]; then
-    suspend_stock_bluetooth_audio "$bluetooth_journal.bluealsa"
+    if [ "${pen_keepBluealsa:-0}" != 1 ]; then
+        suspend_stock_bluetooth_audio "$bluetooth_journal.bluealsa"
+    fi
     start_pipewire
 else
     start_audio
 fi
 activate_bluetooth "$bluetooth_journal"
+if [ "${pen_volumeKeys:-0}" = 1 ] && [ -n "${PULSE_SERVER:-}" ]; then
+    . "$assets/pen-volume-keys.sh"
+    start_volume_keys
+fi
 if [ "$pen_ondemand" = 1 ] &&
     [ -w "$cpu_policy/scaling_governor" ] &&
     [ "$(cat "$cpu_policy/scaling_governor")" = performance ] &&

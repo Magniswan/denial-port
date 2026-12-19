@@ -3,6 +3,7 @@
 // restores the original guardian even if this supervisor is killed.
 #include "session_policy.h"
 #include <sys/file.h>
+#include <dirent.h>
 #include <sched.h>
 #include <sys/mount.h>
 #include <sys/ioctl.h>
@@ -38,6 +39,8 @@
 #define PEN_power ""
 #define PEN_powerName ""
 #define PEN_hynitronWake "0"
+#define PEN_weston "0"
+#define PEN_volumeKeys "0"
 #endif
 
 namespace {
@@ -136,6 +139,54 @@ void restore_firmware_idle(const Process& idle) {
   if (send_signal(idle, SIGCONT))
     std::fprintf(stderr, "DENIAL_FIRMWARE_IDLE restored pid=%d\n", idle.pid);
 }
+// Drop launcher locks, including descriptors above FD_SETSIZE.
+void close_inherited(int keep) {
+  DIR* dir = opendir("/proc/self/fd");
+  if (!dir) _exit(126);
+  while (auto* entry = readdir(dir)) {
+    int fd = std::atoi(entry->d_name);
+    if (fd >= 3 && fd != keep && fd != dirfd(dir)) close(fd);
+  }
+  closedir(dir);
+}
+
+Process weston_process() {
+  glob_t entries = {};
+  Process found;
+  if (glob("/proc/[0-9]*", 0, nullptr, &entries) == 0) {
+    for (size_t i = 0; i < entries.gl_pathc; ++i) {
+      const char* name = strrchr(entries.gl_pathv[i], '/');
+      Process candidate = process(std::atoi(name + 1));
+      if (!matches_exe(candidate, "/usr/bin/weston") ||
+          !alive(candidate) || stopped(candidate)) continue;
+      if (found.pid > 1) { found = Process{}; break; }
+      found = candidate;
+    }
+  }
+  globfree(&entries);
+  return found;
+}
+
+void restart_weston() {
+  if (weston_process().pid > 1) return;
+  if (access("/usr/bin/weston", X_OK)) return;
+  pid_t child = fork();
+  if (child != 0) return;
+  setsid();
+  // 恢复的 weston 会继承本会话打开的所有 fd（包括启动器的 lock fd），
+  // 那样锁会一直被它占着，后续安装/更新全部报"另一项任务正在进行"。
+  close_inherited(-1);
+  setenv("XDG_RUNTIME_DIR", "/var/run", 1);
+  setenv("LD_LIBRARY_PATH", "/lib32", 1);
+  int null_fd = open("/dev/null", O_RDWR);
+  if (null_fd >= 0) {
+    dup2(null_fd, 0); dup2(null_fd, 1); dup2(null_fd, 2);
+    if (null_fd > 2) close(null_fd);
+  }
+  execl("/usr/bin/weston", "weston", "--debug", "-B=drm-backend.so", "--idle-time=0", (char*)nullptr);
+  _exit(127);
+}
+
 bool wait_dead(const Process& p, int timeout_ms) {
   long long deadline = now_ms() + timeout_ms;
   while (alive(p) && now_ms() < deadline) usleep(20000);
@@ -213,6 +264,23 @@ int key_device(const char* path, const char* expected_name, unsigned key) {
   }
   return fd;
 }
+int profile_key(const char* path, const char* name, unsigned key) {
+  int fd = key_device(path, name, key);
+  if (fd >= 0) return fd;
+  // Firmware by-path names vary. Require one exact name and key capability.
+  glob_t devices = {};
+  if (glob("/dev/input/event*", 0, nullptr, &devices) == 0) {
+    for (size_t i = 0; i < devices.gl_pathc; ++i) {
+      int candidate = key_device(devices.gl_pathv[i], name, key);
+      if (candidate < 0) continue;
+      if (fd >= 0) { close(candidate); close(fd); fd = -1; break; }
+      fd = candidate;
+    }
+  }
+  globfree(&devices);
+  return fd;
+}
+
 bool touch_file(const std::string& path) {
   int fd = open(path.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
   if (fd < 0) return false;
@@ -239,7 +307,7 @@ void recover_bluetooth(const std::string& runner_script, const std::string& jour
 
 
 void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
-             Process firmware_idle,
+             Process firmware_idle, Process weston,
              const HynitronPanel& panel, int brightness, int lock_fd,
              const std::string& runner_script, const std::string& bluetooth_journal) {
   setsid();
@@ -258,6 +326,7 @@ void recover(int pipe_fd, Process miniapp, Process wrapper, Process guardian,
   while (read(pipe_fd, &unused, 1) < 0 && errno == EINTR) {}
   if (received == sizeof(runner)) stop_runner(runner);
   recover_bluetooth(runner_script, bluetooth_journal);
+  if (weston.pid > 1 && !alive(weston)) restart_weston();
   // runDictPen counts exits and can reboot after repeated kills. Discard only
   // this stopped wrapper after its miniapp has exited, then let its original
   // guardian start a fresh wrapper. The crash counter path never executes.
@@ -313,6 +382,7 @@ int main(int argc, char** argv) {
     return 93;
   }
   const Process firmware_idle = firmware_idle_process();
+  const Process weston = PEN_weston[0] == '1' ? weston_process() : Process{};
   int lock_fd = open("/tmp/flutter-standalone.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB)) {
     std::fprintf(stderr, "DENIAL_SESSION_FATAL display_lock errno=%d exit=94\n", errno);
@@ -321,9 +391,9 @@ int main(int argc, char** argv) {
   const char* home_path = std::getenv("DENIAL_HOME_DEVICE");
   const char* power_path = std::getenv("DENIAL_POWER_DEVICE");
   int home = home_path ? key_device(home_path, nullptr, KEY_HOME)
-                       : key_device("/dev/input/by-path/" PEN_home, PEN_home, KEY_HOME);
+                       : profile_key("/dev/input/by-path/" PEN_home, PEN_home, KEY_HOME);
   int power = power_path ? key_device(power_path, nullptr, KEY_POWER)
-                         : key_device("/dev/input/by-path/" PEN_power, PEN_powerName, KEY_POWER);
+                         : profile_key("/dev/input/by-path/" PEN_power, PEN_powerName, KEY_POWER);
   const std::string backlight = backlight_path();
   const HynitronPanel panel{PEN_hynitronWake[0] == '1' ? "/dev/input/by-path/hyn_ts" : "", "/sys/kernel/touchscreen/tp_suspend",
                             "/sys/class/drm/card0-DSI-1/dpms", backlight};
@@ -338,6 +408,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "DENIAL_SESSION_FATAL session_directory errno=%d exit=96\n", errno);
     return 96;
   }
+  const std::string volume_fifo = std::string(session_dir) + "/volume";
   const std::string ready = std::string(session_dir) + "/ready";
   const std::string released = std::string(session_dir) + "/released";
   const std::string bluetooth_journal = std::string(session_dir) + "/bluetooth";
@@ -357,7 +428,7 @@ int main(int argc, char** argv) {
     close(recovery_pipe[1]);
     close(home);
     close(power);
-    recover(recovery_pipe[0], miniapp, wrapper, guardian, firmware_idle, panel, brightness, lock_fd,
+    recover(recovery_pipe[0], miniapp, wrapper, guardian, firmware_idle, weston, panel, brightness, lock_fd,
             argc > 2 ? argv[2] : "", bluetooth_journal);
   }
   close(recovery_pipe[0]);
@@ -375,6 +446,7 @@ int main(int argc, char** argv) {
   if (runner_pid == 0) {
     close(power_pipe[1]);
     if (fcntl(power_pipe[0], F_SETFD, 0) < 0) _exit(126);
+    close_inherited(power_pipe[0]);
     const std::string power_fd = std::to_string(power_pipe[0]);
     setenv("DENIAL_PEN_POWER_FD", power_fd.c_str(), 1);
     setpgid(0, 0);
@@ -419,6 +491,7 @@ int main(int argc, char** argv) {
           ioctl(home, EVIOCGRAB, 1) || ioctl(power, EVIOCGRAB, 1) ||
           !pause_process(guardian) || !pause_process(wrapper) ||
           (firmware_idle.pid > 1 && !pause_process(firmware_idle)) ||
+          (weston.pid > 1 && (!send_signal(weston, SIGTERM) || !wait_dead(weston, 3000))) ||
           !send_signal(miniapp, SIGTERM)) break;
       if (!wait_dead(miniapp, 3000)) {
         send_signal(miniapp, SIGKILL);
@@ -471,6 +544,16 @@ int main(int argc, char** argv) {
           std::fprintf(stderr, "DENIAL_SESSION_HOME\n");
           reason = "home_key";
           stopping = 1;
+        } else if (PEN_volumeKeys[0] == '1' && active && input.fd == home &&
+                   event.type == EV_KEY && event.value == 1 &&
+                   (event.code == KEY_VOLUMEUP || event.code == KEY_VOLUMEDOWN)) {
+          // Keep Home and power responsive while the audio service is busy.
+          int fd = open(volume_fifo.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+          if (fd >= 0) {
+            if (write(fd, event.code == KEY_VOLUMEUP ? "+\n" : "-\n", 2) != 2)
+              std::fprintf(stderr, "DENIAL_VOLUME queue unavailable\n");
+            close(fd);
+          }
         } else if (active && input.fd == power && event.type == EV_KEY &&
                    event.code == KEY_POWER && (event.value == 0 || event.value == 1)) {
           const unsigned char key = static_cast<unsigned char>(event.value);
@@ -507,6 +590,7 @@ int main(int argc, char** argv) {
   close(power);
   close(recovery_pipe[1]);
   while (waitpid(recovery, nullptr, 0) < 0 && errno == EINTR) {}
+  unlink(volume_fifo.c_str());
   unlink(ready.c_str());
   unlink(released.c_str());
   rmdir(session_dir);

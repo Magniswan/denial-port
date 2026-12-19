@@ -15,11 +15,22 @@ def names(items):
             and len(set(items)) == len(items))
 
 
+DEFAULTS = {"weston": False, "volumeKeys": False, "touchName": "",
+            "orientation": "portrait", "keepBluealsa": False}
+
+
 def validate_hardware(p):
-    h = p["hardware"]
-    flags = {"upower", "systemPower", "sessionAuth", "customBluealsa", "ondemand", "hynitronWake", "sensorSysfs"}
-    keys = flags | {"gpu", "home", "power", "powerName", "wifi", "volume", "aacRate"}
-    if (not isinstance(h, dict) or set(h) != keys or any(type(h[k]) is not bool for k in flags)
+    if not isinstance(p.get("hardware"), dict):
+        raise ValueError("Missing hardware recipe: " + p["profile"])
+    h = {**DEFAULTS, **p["hardware"]}
+    flags = {"weston", "volumeKeys", "keepBluealsa", "upower", "systemPower", "sessionAuth", "customBluealsa", "ondemand", "hynitronWake", "sensorSysfs"}
+    keys = flags | {"orientation", "touchName", "gpu", "home", "power", "powerName", "wifi", "volume", "aacRate"}
+    if (set(h) != keys or any(type(h[k]) is not bool for k in flags)
+            or h["orientation"] not in ("portrait", "firmware", "90", "270")
+            or (h["keepBluealsa"] and h["customBluealsa"])
+            or (h["volumeKeys"] and h["volume"] != "firmware")
+            or not isinstance(h["touchName"], str)
+            or not re.fullmatch(r"[a-zA-Z0-9_-]{0,64}", h["touchName"])
             or h["gpu"] not in ("orange", "y02") or h["wifi"] not in ("bes2600", "generic")
             or type(h["aacRate"]) is not int or h["volume"] not in ("firmware", "none") or h["aacRate"] not in (0, 44100, 48000)
             or not all(re.fullmatch(r"[a-zA-Z0-9_-]+", h[k]) for k in ("home", "power"))
@@ -41,7 +52,7 @@ def device_files(p, folder):
     """Emit only validated constants. Consumers independently check the running firmware."""
     validate_hardware(p)
     h = p["hardware"]
-    values = {**h, "compatible":p["compatible"], "arch":p["arch"], "kernel":p["kernel"],
+    values = {**DEFAULTS, **h, "compatible":p["compatible"], "arch":p["arch"], "kernel":p["kernel"],
               "kernelBuild":p.get("kernelBuild", "")}
     values = {k: str(int(v)) if isinstance(v, bool) else str(v) for k,v in values.items()}
     folder.mkdir(parents=True, exist_ok=True)
@@ -54,7 +65,7 @@ def device_files(p, folder):
 """
     (folder / "device-profile.sh").write_bytes(shell.encode())
     header = "".join(f"#define PEN_{k} {json.dumps(values[k])}\n"
-                     for k in ("home","power","powerName","compatible","arch","kernel","kernelBuild","hynitronWake"))
+                     for k in ("home","power","powerName","compatible","arch","kernel","kernelBuild","hynitronWake","weston","volumeKeys"))
     (folder / "device-profile.h").write_bytes(header.encode())
 
 

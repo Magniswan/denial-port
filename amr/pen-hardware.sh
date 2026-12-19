@@ -8,6 +8,9 @@ lib=$system/usr/lib/aarch64-linux-gnu
 loader=$lib/ld-linux-aarch64.so.1
 libraries=$desktop/usr/lib/aarch64-linux-gnu:$desktop/lib/aarch64-linux-gnu:$lib:$system/lib/aarch64-linux-gnu
 export GTK_THEME=Adwaita
+case "${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}" in
+    C|POSIX) export LC_ALL=C.UTF-8 ;;
+esac
 export TMPDIR=$XDG_RUNTIME_DIR
 
 packaged() {
@@ -37,6 +40,8 @@ find_wifi() {
         for socket in "$control"/"${DENIAL_WIFI_INTERFACE:-}"*; do
             [ -S "$socket" ] || continue
             iface=${socket##*/}
+            case "$iface" in p2p-*|'') continue ;; esac
+            [ -e "/sys/class/net/$iface" ] || continue
             [ -z "${DENIAL_WIFI_INTERFACE:-}" ] || [ "$iface" = "$DENIAL_WIFI_INTERFACE" ] || continue
             if [ "$(wifi_client ping 2>/dev/null)" = PONG ]; then return 0; fi
         done
@@ -228,13 +233,34 @@ session_password() {
     printf '%s\n' "$result" | message 锁屏密码
 }
 
+screen_orientation() (
+    conf=${DENIAL_PANEL_CONFIG:?}
+    choice=$(printf '%s\n' '横屏 90°' '横屏 270°' '竖屏' '跟随固件' |
+        dialog --title='屏幕方向' --list --column='重新进入桌面后生效' --separator='') || exit 0
+    case "$choice" in
+        '横屏 90°') value=90 ;;
+        '横屏 270°') value=270 ;;
+        竖屏) value=portrait ;;
+        跟随固件) value=firmware ;;
+        *) exit 0 ;;
+    esac
+    tmp=$(mktemp "$conf.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    if [ -e "$conf" ]; then
+        awk '!/^DENIAL_PANEL_ORIENTATION=/' "$conf" >"$tmp"
+    fi
+    printf 'DENIAL_PANEL_ORIENTATION=%s\n' "$value" >>"$tmp"
+    mv -f "$tmp" "$conf"
+)
+
 while :; do
     choice=0
-    choice=$(printf '%s\n' Wi-Fi 相机 锁屏密码 | dialog --title='设备工具' --list --column='功能' --separator='' --button='打开:0' --button='关闭:1') || exit 0
+    choice=$(printf '%s\n' Wi-Fi 相机 锁屏密码 屏幕方向 | dialog --title='设备工具' --list --column='功能' --separator='' --button='打开:0' --button='关闭:1') || exit 0
     case "$choice" in
         Wi-Fi) wifi ;;
         相机) camera ;;
         锁屏密码) session_password ;;
+        屏幕方向) screen_orientation ;;
         *) exit 0 ;;
     esac
 done

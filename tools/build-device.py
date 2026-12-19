@@ -100,6 +100,8 @@ def stage_device(args, p, apps, work, parts):
     for name in ("run-denial", "desktop-runtime", "desktop-app", "pen-system", "pen-wifi",
                  "pen-hardware", "bluetooth-runtime", "pipewire-runtime"):
         install(ROOT / "amr" / (name+".sh"), tree / (name+".sh"), 0o755)
+    for name in ("panel-profile.awk", "touch-runtime.sh", "pen-volume-keys.sh"):
+        install(ROOT / "amr" / name, tree / name, 0o755 if name.endswith(".sh") else 0o644)
     install(ROOT / "tools/upower-service.sh", tree / "services/upower-service.sh", 0o755)
     install(CATALOG / ("prepare-"+gpu+".sh"), tree / "prepare-device.sh", 0o755)
     (tree / "release.json").write_text(json.dumps(p, indent=2)+"\n")

@@ -1,0 +1,57 @@
+{
+  "profile": "rk3562-melon-v10",
+  "launcherAbi": "falcon-aarch64-glibc",
+  "arch": "aarch64",
+  "kernel": "5.10.160",
+  "compatible": "rockchip,rk3562-melon-v10",
+  "protocol": 1,
+  "version": "0.1.54",
+  "baseParts": [
+    "shared",
+    "runtime",
+    "desktop",
+    "gpu-orange",
+    "compositor",
+    "shell-aot",
+    "bluetooth-audio",
+    "app-center",
+    "desktop-tools",
+    "device-session",
+    "program"
+  ],
+  "deviceParts": [
+    "program",
+    "gpu-orange",
+    "rk3562-codecs",
+    "compositor",
+    "device-session"
+  ],
+  "apps": [
+    "localsend",
+    "piliplus",
+    "yeteasemusic",
+    "fluffychat",
+    "epiphany"
+  ],
+  "hardware": {
+    "gpu": "orange",
+    "home": "adc-keys",
+    "power": "rk805-pwrkey",
+    "powerName": "rk805 pwrkey",
+    "wifi": "generic",
+    "volume": "firmware",
+    "upower": false,
+    "systemPower": false,
+    "sessionAuth": true,
+    "customBluealsa": false,
+    "aacRate": 0,
+    "ondemand": false,
+    "hynitronWake": false,
+    "sensorSysfs": false,
+    "weston": true,
+    "volumeKeys": true,
+    "touchName": "fts_ts",
+    "orientation": "90",
+    "keepBluealsa": true
+  }
+}

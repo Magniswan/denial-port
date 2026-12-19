@@ -9,6 +9,8 @@ let code = -1, line = '', cancelled = 0, device = { state: 'missing' }, details 
 const manager = vm.runInNewContext(source.replace('export default', 'const manager =') + '\nmanager', {
   start: (...args) => { calls.push(args); code = -1; line = '' },
   poll: () => code, log: () => line, cancel: () => { cancelled++ },
+  rotation: () => '90',
+  setRotation: (workspace, value) => calls.push(['rotation', workspace, value]),
   launcherResult: () => receipt,
   statusResult: () => JSON.stringify(device), displayLayout: () => ({ compact: false }),
   detailsResult: () => JSON.stringify(details), fallbackNotes: JSON.parse(read('../catalog/changelog.json')),
@@ -301,3 +303,14 @@ afterBoot.run('assist-poll')
 finish(afterBoot)
 assert.doesNotMatch(afterBoot.assistText, /echo hello/)
 console.log('PASS: session-wide shell consent explains permissions and needs no per-command action')
+
+{
+  const settings = mount()
+  finish(settings)
+  settings.show('more')
+  assert.equal(settings.rotation, '90')
+  settings.setRotation('270')
+  assert.equal(settings.rotation, '270')
+  assert.deepEqual(calls.at(-1), ['rotation', '/workspace', '270'])
+  console.log('PASS: read and save panel orientation from More')
+}

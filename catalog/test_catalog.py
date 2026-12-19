@@ -33,6 +33,32 @@ class CatalogTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_device(profiles, apps, "aarch64", kernel, ids)
 
+    def test_melon_session_is_opt_in(self):
+        profiles, apps = load_catalog()
+        board = "rockchip,rk3562-melon-v10"
+        target = check_device(profiles, apps, "aarch64", "5.10.160",
+                              [board, "rockchip,rk3562"], "rk3562-melon-v10")
+        self.assertNotIn("stock-miniapp", target["apps"])
+        with self.assertRaises(ValueError):
+            check_device(profiles, apps, "aarch64", "5.10.160", [board + "0"])
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            for name in ("melon", "orange", "y02"):
+                device_files(profiles["rk3562-" + name + "-v10"], folder)
+                shell = (folder/"device-profile.sh").read_text()
+                header = (folder/"device-profile.h").read_text()
+                flag = int(name == "melon")
+                for key in ("weston", "volumeKeys"):
+                    self.assertIn(f'#define PEN_{key} "{flag}"', header)
+                self.assertIn(f"pen_keepBluealsa={flag}", shell)
+                self.assertIn("pen_orientation=" + ("90" if flag else "portrait"), shell)
+        for field, value in (("orientation", "17"), ("touchName", "../event"),
+                             ("weston", 1), ("customBluealsa", True), ("volume", "none")):
+            bad = copy.deepcopy(profiles["rk3562-melon-v10"])
+            bad["hardware"][field] = value
+            with self.assertRaises(ValueError):
+                validate_hardware(bad)
+
     def test_profile_generates_supervisor_and_shell_for_new_board(self):
         profiles, apps = load_catalog()
         board = copy.deepcopy(profiles["rk3562-y02-v10"])

@@ -5,6 +5,15 @@ setup_touch() {
     touch_metadata=
     touch_path=${DENIAL_TOUCH_DEVICE:-$(sed -n 's/^[[:space:]]*"tp"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$firmware_profile" 2>/dev/null || :)}
     export LIBINPUT_QUIRKS_DIR=$system/usr/share/libinput
+    touch_backup=
+    if [ ! -e "$touch_path" ] && [ -n "${pen_touchName:-}" ] && [ -z "${DENIAL_TOUCH_DEVICE:-}" ]; then
+        touch_path=
+        for dev in /sys/class/input/event*; do
+            [ "$(cat "$dev/device/name" 2>/dev/null)" = "$pen_touchName" ] || continue
+            [ -z "$touch_path" ] || return 0
+            touch_path=/dev/input/${dev##*/}
+        done
+    fi
     [ -n "$touch_path" ] || return 0
     touch_device=$(readlink -f "$touch_path") || return 0
     touch_event=${touch_device##*/}
@@ -29,11 +38,21 @@ setup_touch() {
         chmod 644 "$touch_tmp"
         mv "$touch_tmp" "$touch_metadata"
         touch_owned=1
+    elif [ -n "${pen_touchName:-}" ] && [ -n "${DENIAL_TOUCH_CALIBRATION:-}" ] &&
+         [ "$(cat "/sys/class/input/$touch_event/device/name")" = "$pen_touchName" ] &&
+         ! grep -q '^E:LIBINPUT_CALIBRATION_MATRIX=' "$touch_metadata"; then
+        cp -p "$touch_metadata" "$touch_metadata.denial.$$"
+        touch_backup=$touch_metadata.denial.$$
+        printf 'E:LIBINPUT_CALIBRATION_MATRIX=%s\n' "$DENIAL_TOUCH_CALIBRATION" >>"$touch_metadata"
     fi
     echo "DENIAL_TOUCH_READY device=$touch_device owned=$touch_owned"
 }
 
 cleanup_touch() {
+    if [ -n "${touch_backup:-}" ] && [ -f "$touch_backup" ]; then
+        mv -f "$touch_backup" "$touch_metadata"
+        touch_backup=
+    fi
     if [ "$touch_owned" = 1 ]; then
         rm -f -- "$touch_metadata"
         touch_owned=0

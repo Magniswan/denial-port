@@ -52,6 +52,15 @@
             <div v-if="available" class="button secondary" @click="run('launcher')"><text class="secondary-text">更新启动器</text></div>
             <div v-if="available" class="button secondary" @click="show('history')"><text class="secondary-text">更新日志</text></div>
           </div>
+          <div v-if="available" class="rotation">
+            <text class="summary">屏幕方向（退出桌面后重新进入生效）</text>
+            <div :class="compact ? 'actions column' : 'actions'">
+              <div class="button secondary" @click="setRotation('90')"><text class="secondary-text">{{ rotation === '90' ? '✓ ' : '' }}横屏 90°</text></div>
+              <div class="button secondary" @click="setRotation('270')"><text class="secondary-text">{{ rotation === '270' ? '✓ ' : '' }}横屏 270°</text></div>
+              <div class="button secondary" @click="setRotation('portrait')"><text class="secondary-text">{{ rotation === 'portrait' ? '✓ ' : '' }}竖屏</text></div>
+              <div class="button secondary" @click="setRotation('firmware')"><text class="secondary-text">{{ rotation === 'firmware' ? '✓ ' : '' }}跟随固件</text></div>
+            </div>
+          </div>
           <div :class="compact ? 'actions column' : 'actions'">
             <div v-if="available && installed" class="button secondary" @click="repair"><text class="secondary-text">修复框架</text></div>
             <div v-if="available" class="button secondary" @click="show('storage')"><text class="secondary-text">空间占用</text></div>
@@ -111,6 +120,7 @@ export default manager
 .title { color: #f2faf6; font-size: 28px; lines: 1; }
 .summary { margin-top: 3px; color: #b4cdc4; font-size: 16px; lines: 1; }
 .message { margin-top: 5px; color: #e5f1ec; font-size: 15px; lines: 2; text-overflow: ellipsis; }
+.rotation { flex-direction: column; align-items: flex-start; }
 .actions { flex-direction: row; align-items: flex-start; }
 .column { flex-direction: column; }
 .button { min-width: 105px; height: 42px; padding: 0px 14px; margin-right: 8px; margin-top: 4px; align-items: center; justify-content: center; border-radius: 8px; }

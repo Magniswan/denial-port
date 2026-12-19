@@ -17,6 +17,9 @@
 | wifi、volume | bes2600 或 generic，firmware 或 none。音量曲线还需固件文件哈希匹配 |
 | systemPower、upower、sensorSysfs | 分别开放系统关机重启、随包电池服务、固件传感器节点接管 |
 | sessionAuth、hynitronWake、ondemand | 会话密码、特定触控唤醒恢复和 CPU 调频切换 |
+| weston、volumeKeys | 默认关闭。前者允许交接固件 Weston，后者从 Home 设备读取音量键，要求 volume 为 firmware |
+| touchName、orientation | 触控路径缺失时按输入设备名精确匹配，默认不回退。方向可选 portrait、firmware、90 或 270，默认 portrait，用户 hardware.conf 优先 |
+| keepBluealsa | 默认关闭。打开后保留原厂蓝牙音频服务，不能与 customBluealsa 同时启用 |
 | customBluealsa、aacRate | 允许已验证的定制 BlueALSA 进程链，AAC 采样率选 0、44100 或 48000。0 沿用默认协商 |
 
 ## 构建
