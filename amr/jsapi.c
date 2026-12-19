@@ -132,7 +132,7 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
 
     char workspace[PATH_MAX], data[PATH_MAX], assets[PATH_MAX], state[PATH_MAX];
     char script[PATH_MAX], legacy[PATH_MAX], lock[PATH_MAX], output[PATH_MAX];
-    if (argc != 3 || !resolve_dir(ctx, argv[0], workspace) ||
+    if ((argc != 3 && argc != 4) || !resolve_dir(ctx, argv[0], workspace) ||
         !resolve_dir(ctx, argv[1], data) || !JS_IsString(argv[2]))
         return JS_ThrowInternalError(ctx, "Falcon 未提供应用目录");
 
@@ -144,6 +144,7 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
         strspn(mode + 13, "0123456789abcdef") == 16)
         memcpy(approved, mode, 30);
     const char *operation = !strcmp(mode, "status") ? "status" :
+                            !strcmp(mode, "support") ? "support" :
                             !strcmp(mode, "check") ? "check" :
                             !strcmp(mode, "assist-open-900") ? "assist-open-900" :
                             !strcmp(mode, "assist-open-3600") ? "assist-open-3600" :
@@ -188,6 +189,19 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
         !append_path(status_path, state, "manager-status.json") ||
         !append_path(details_path, state, "manager-details.json"))
         return JS_ThrowInternalError(ctx, "Invalid framework status path");
+    char request[8192];
+    size_t length = 0;
+    if (!strcmp(operation, "support")) {
+        if (argc != 4 || !JS_IsString(argv[3]))
+            return JS_ThrowTypeError(ctx, "缺少请求内容");
+        const char *raw = JS_ToCString(ctx, argv[3]);
+        if (!raw) return JS_EXCEPTION;
+        length = strlen(raw);
+        if (length < sizeof(request)) memcpy(request, raw, length);
+        JS_FreeCString(ctx, raw);
+        if (!length || length >= sizeof(request))
+            return JS_ThrowTypeError(ctx, "输入内容过长");
+    }
     int channel[2];
     if (pipe2(channel, O_CLOEXEC | O_NONBLOCK) < 0)
         return JS_ThrowInternalError(ctx, "无法创建任务状态管道");
@@ -213,6 +227,17 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
         }
         if (fcntl(3, F_SETFD, desktop ? FD_CLOEXEC : 0) < 0)
             _exit(125);
+        /* Feed only this worker. No contact details in argv, logs or request files. */
+        if (length) {
+            int input[2];
+            if (pipe2(input, O_NONBLOCK) || write(input[1], request, length) != (ssize_t)length)
+                _exit(125);
+            close(input[1]);
+            if (input[0] != 4) {
+                if (dup2(input[0], 4) < 0) _exit(125);
+                close(input[0]);
+            }
+        }
         int lock_fd = open(lock, O_CREAT | O_NOFOLLOW | O_WRONLY, 0600);
         if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB) != 0)
             report_start_failure("075");
@@ -257,7 +282,7 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
     stopping = 0;
     deadline = !strcmp(operation, "desktop") ? 0 :
                monotonic_seconds() + ((!strcmp(operation, "status") || !strcmp(operation, "storage")) ? 90 :
-                                      !strcmp(operation, "history") ? 30 : 10800);
+                                      length ? 55 : !strcmp(operation, "history") ? 30 : 10800);
     return JS_UNDEFINED;
 }
 

@@ -2,10 +2,12 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -748,7 +750,67 @@ func installationLinks(root string, check bool) error {
 	return err
 }
 
+func support(root string, in io.Reader, cl *http.Client, base string) error {
+	var req struct {
+		Action string
+		Body   json.RawMessage
+	}
+	if json.NewDecoder(io.LimitReader(in, 8192)).Decode(&req) != nil ||
+		(req.Action != "feedback" && req.Action != "donate" && req.Action != "status") {
+		return errors.New("请求格式错误")
+	}
+	resp, err := cl.Post(base+"/denial/support/"+req.Action, "application/json", bytes.NewReader(req.Body))
+	if err != nil {
+		return errors.New("连接失败，请检查网络后重试")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 429 {
+		return errors.New("操作频繁，请稍后再试")
+	}
+	if resp.StatusCode != 200 && resp.StatusCode != 201 {
+		return errors.New("服务暂不可用，请稍后再试")
+	}
+	var result struct {
+		ID   any    `json:"id"`
+		Paid *bool  `json:"paid,omitempty"`
+		QR   string `json:"qr,omitempty"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 32768)).Decode(&result) != nil {
+		return errors.New("响应格式错误")
+	}
+	if req.Action == "donate" {
+		id, ok := result.ID.(string)
+		data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(result.QR, "data:image/png;base64,"))
+		if !ok || !regexp.MustCompile("^DN[a-f0-9]{30}$").MatchString(id) || err != nil || !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
+			return errors.New("无法读取付款码")
+		}
+		old, _ := filepath.Glob(filepath.Join(root, ".payment-DN*.png"))
+		for _, name := range old {
+			os.Remove(name)
+		}
+		path := filepath.Join(root, ".payment-"+id+".png")
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return errors.New("无法保存付款码")
+		}
+		_, err = f.Write(data)
+		if f.Close() != nil || err != nil {
+			return errors.New("付款码写入失败")
+		}
+		result.QR = "file://" + path
+	} else {
+		result.QR = ""
+	}
+	return json.NewEncoder(os.Stdout).Encode(result)
+}
+
 func run(a []string) error {
+	if len(a) == 3 && a[1] == "support" {
+		cl := client("")
+		cl.Timeout = 48 * time.Second
+		cl.Transport.(*http.Transport).ResponseHeaderTimeout = 39 * time.Second
+		return support(a[2], os.Stdin, cl, origin)
+	}
 	if len(a) == 3 && (a[1] == "list-links" || a[1] == "check-links") {
 		return installationLinks(a[2], a[1] == "check-links")
 	}

@@ -314,3 +314,50 @@ console.log('PASS: session-wide shell consent explains permissions and needs no 
   assert.deepEqual(calls.at(-1), ['rotation', '/workspace', '270'])
   console.log('PASS: read and save panel orientation from More')
 }
+
+{
+  const pen = mount()
+  finish(pen)
+  finish(pen)
+  for (let i = 0; i < 2; i++) {
+    pen.show('feedback')
+    pen.sendSupport('feedback')
+    assert.match(pen.supportHint, /请先/)
+    pen.feedbackText = '  测试问题  '
+    pen.contact = 'user@example.org'
+    pen.sendSupport('feedback')
+    assert.deepEqual(JSON.parse(calls.at(-1)[3]), { action:'feedback', body:{message:'测试问题', contact:'user@example.org'} })
+    details = {id:42}
+    finish(pen)
+    assert.equal(pen.sent,42)
+    assert.equal(pen.feedbackText,'')
+    pen.leaveSupport()
+    pen.show('donate')
+    pen.pickAmount('200.01')
+    pen.sendSupport('donate')
+    assert.match(pen.supportHint, /200/)
+    pen.pickAmount('1.23')
+    pen.pickMethod('alipay')
+    pen.sendSupport('donate')
+    assert.deepEqual(JSON.parse(calls.at(-1)[3]), {action:'donate',body:{cents:123,method:'alipay'}})
+    details = {id:'order',qr:'file:///payment.png'}
+    finish(pen)
+    assert.ok(pen.payTimer)
+    pen.suspend()
+    assert.equal(pen.payTimer,null)
+    pen.resume()
+    pen.sendSupport('status')
+    assert.equal(JSON.parse(calls.at(-1)[3]).body.id,'order')
+    if (i === 0) {
+      details = {paid:true}
+      finish(pen)
+      assert.equal(pen.payment.paid,true)
+    }
+    pen.leaveSupport()
+    if (i) finish(pen,143)
+    assert.equal(pen.payTimer,null)
+    assert.equal(pen.view,'more')
+    assert.equal(pen.payment,null)
+  }
+  console.log('PASS: pen feedback, amount validation, channel, status, cancellation and re-entry')
+}

@@ -1,11 +1,13 @@
 import { start, poll, cancel, log, statusResult, detailsResult, launcherResult, rotation, setRotation } from 'denial_port'
 import { displayLayout } from '../../layout.js'
+import globalModule from 'global'
 import fallbackNotes from '../../changelog.json'
 
 const durations = [900, 3600, 14400, 43200, 86400]
 const taskBusy = '有另一项任务正在进行，请稍后重试'
 const tasks = { hardware: '硬件与驱动信息', logs: '近期错误摘要', report: '适配报告（硬件及近期错误摘要）', shell: '远程 shell 命令' }
 const actions = {
+  support: '正在连接',
   update: '正在更新框架',
   'assist-poll': '正在读取协助状态', 'assist-open': '正在生成并上传报告',
   'assist-allow': '正在提交授权', 'assist-close': '正在结束协助', status: '读取框架状态', install: '正在安装框架', repair: '正在修复框架', desktop: '正在进入桌面',
@@ -21,6 +23,8 @@ export default {
       assistError: '', seconds: 0, refreshIn: 0, ending: false, state: '', version: '', launcherVersion: '', message: '',
       frameworkUpdate: '', launcherUpdate: '', applyDeadline: 0, launcherFailure: '',
       rotation: '',
+      feedbackText: '', contact: '', amount: '5', method: 'wxpay', supportHint: '', sent: 0,
+      payment: null, supportAction: '', payTimer: null, supportStarted: 0,
       detailWidth: (layout.viewport || 750) - 56, detailHeight: Math.max(70, (layout.height || 200) - (layout.compact ? 260 : 112)),
       view: 'home', notes: fallbackNotes, noteIndex: 0, space: null, clearData: false, notice: '',
       operation: '', busy: false, stopping: false, openOnReady: false, checked: false, queued: '', percent: null, timer: null }
@@ -80,6 +84,134 @@ export default {
   },
   beforeDestroy() { this.suspend(true) },
   methods: {
+    pickAmount(value) {
+      if (this.available && !this.queued) { this.amount = value; this.supportHint = '' }
+    },
+    pickMethod(value) {
+      if (this.available && !this.queued) { this.method = value; this.supportHint = '' }
+    },
+    closeEditor() {
+      const edit = this._editor
+      if (!edit) return
+      this._editor = null
+      clearTimeout(edit.timer)
+      try { edit.system.textEditFinished.off(edit.done) } catch (_) {}
+      try { if (edit.uuid) edit.system.closeTextEdit(edit.uuid) } catch (_) {}
+    },
+    editField(field) {
+      if (!this.available || this.queued || this._editor) return
+      const hints = { feedbackText: '请写下问题或建议', contact: '邮箱或 QQ（选填）', amount: '输入 1 至 200 元' }
+      const max = field === 'feedbackText' ? 1000 : field === 'contact' ? 120 : 6
+      try {
+        const system = new globalModule.Global()
+        const edit = { system, uuid: '', timer: null, pending: [] }
+        this._editor = edit
+        edit.done = (uuid, value) => {
+          if (this._editor !== edit || !uuid || edit.timer !== null) return
+          if (!edit.uuid) { edit.pending.push([uuid, value]); return }
+          if (edit.uuid !== uuid) return
+          edit.timer = setTimeout(() => {
+            if (this._editor !== edit) return
+            this.closeEditor()
+            try {
+              const result = typeof value === 'string' ? JSON.parse(value) : value
+              if (!result || result.editConfirmed !== true) return
+              const raw = result.text === undefined ? result.value : result.text
+              const text = typeof raw === 'string' ? raw : raw && (raw.value || raw.text || '')
+              if (typeof text !== 'string') return
+              this[field] = text.trim().slice(0, max)
+              this.supportHint = ''
+            } catch (_) { this.supportHint = '输入未保存，请重新编辑' }
+          }, 50)
+        }
+        system.textEditFinished.on(edit.done)
+        edit.uuid = system.startTextEdit(JSON.stringify({
+          text: this[field], placeholder: hints[field], maxlength: max, inputType: 'EnUSPreferred',
+          autofocus: true, showCursor: true, confirmButtonDisabledOnTextEmpty: false,
+          multiLinesEditVisible: field === 'feedbackText', enterButtonText: '完成'
+        }))
+        if (!edit.uuid) throw new Error()
+        edit.pending.forEach(pair => edit.done(pair[0], pair[1]))
+      } catch (_) {
+        this.closeEditor()
+        this.supportHint = '输入法未打开，请重试'
+      }
+    },
+    stopPaymentTimer() {
+      if (this.payTimer !== null) clearInterval(this.payTimer)
+      this.payTimer = null
+    },
+    watchPayment() {
+      this.stopPaymentTimer()
+      if (this.hidden || this.view !== 'donate' || !this.payment || this.payment.paid) return
+      this.payTimer = setInterval(() => {
+        if (Date.now() - this.supportStarted > 300000) {
+          this.stopPaymentTimer()
+          this.supportHint = '请手动查询是否到账'
+        } else if (!this.busy) this.sendSupport('status')
+      }, 15000)
+    },
+    leaveSupport() {
+      if (this.queued === 'support') this.queued = ''
+      if (this.busy && this.operation === 'support') {
+        this.stop()
+        this.view = 'more'
+      }
+      this.stopPaymentTimer()
+      this.closeEditor()
+      this.supportHint = ''
+      this.sent = 0
+      this.payment = null
+      if (this.view !== 'more') this.back()
+    },
+    sendSupport(action) {
+      if (!this.available || this.queued || this._editor) return
+      if (action === 'feedback') {
+        if (!this.feedbackText.trim()) { this.supportHint = '请先填写反馈内容'; return }
+      } else if (action === 'donate') {
+        if (!/^\d{1,3}(\.\d{1,2})?$/.test(this.amount) || Number(this.amount) < 1 || Number(this.amount) > 200) {
+          this.supportHint = '请输入 1 至 200 元，最多两位小数'
+          return
+        }
+      } else if (!this.payment || this.payment.paid) return
+      this.supportAction = action
+      this.supportHint = { feedback: '正在提交…', donate: '正在生成付款码…', status: '正在查单…' }[action]
+      this.run('support')
+    },
+    supportPayload() {
+      const action = this.supportAction
+      const body = action === 'feedback' ? { message: this.feedbackText.trim(), contact: this.contact.trim() } :
+        action === 'donate' ? { cents: Math.round(Number(this.amount) * 100), method: this.method } : { id: this.payment.id }
+      return JSON.stringify({ action, body })
+    },
+    finishSupport(code, line) {
+      this.operation = ''
+      const action = this.supportAction
+      this.supportAction = ''
+      if (this.view !== 'feedback' && this.view !== 'donate') return
+      if (code) {
+        this.supportHint = action === 'status' ? '查单失败，请稍后再查，勿重复付款' : (line || '连接失败，请重试').slice(0, 25)
+        return
+      }
+      try {
+        const result = JSON.parse(detailsResult())
+        if (action === 'feedback' && result.id > 0) {
+          this.sent = result.id
+          this.feedbackText = this.contact = this.supportHint = ''
+        } else if (action === 'donate' && result.qr && result.id) {
+          this.payment = result
+          this.supportStarted = Date.now()
+          this.supportHint = '等待付款 · 自动查单'
+          this.watchPayment()
+        } else if (action === 'status' && typeof result.paid === 'boolean') {
+          if (result.paid) {
+            this.payment = { paid: true }
+            this.stopPaymentTimer()
+          }
+          this.supportHint = result.paid ? '已到账，感谢支持' : '等待付款 · 请勿重复支付'
+        } else throw new Error()
+      } catch (_) { this.supportHint = '未能确认结果，请稍后查询' }
+    },
     updateFramework() {
       if (!this.installed || !this.available) return
       this.view = 'home'
@@ -198,6 +330,7 @@ export default {
     show(view) {
       if (!this.available) return
       this.view = view
+      if (view === 'feedback' || view === 'donate') this.supportHint = ''
       this.notice = ''
       if (view === 'more') this.readRotation()
       if (view === 'history') { this.noteIndex = 0; this.run('history') }
@@ -228,15 +361,17 @@ export default {
       this.operation = mode
       this.stopping = false
       this.percent = null
-      if (!mode.startsWith('assist-')) this.message = actions[mode]
+      if (mode !== 'support' && !mode.startsWith('assist-')) this.message = actions[mode]
       try {
         const action = mode === 'assist-allow' ? mode + '-' + this.assist.job :
           mode === 'assist-open' ? mode + '-' + durations[this.durationIndex] : mode
-        start(this.denialWorkspace || globalThis.$workspace, this.denialDataDir || globalThis.$dataDir || $falcon.$dataDir, action)
+        if (mode === 'support') start(this.denialWorkspace || globalThis.$workspace, this.denialDataDir || globalThis.$dataDir || $falcon.$dataDir, action, this.supportPayload())
+        else start(this.denialWorkspace || globalThis.$workspace, this.denialDataDir || globalThis.$dataDir || $falcon.$dataDir, action)
         this.busy = true
         this.watchWorker()
       } catch (error) {
-        if (mode.startsWith('assist-')) this.finishAssist(1, String(error.message || error))
+        if (mode === 'support') this.finishSupport(1, String(error.message || error))
+        else if (mode.startsWith('assist-')) this.finishAssist(1, String(error.message || error))
         else this.message = String(error.message || error)
       }
     },
@@ -283,6 +418,7 @@ export default {
         this.run(next)
         return
       }
+      if (this.operation === 'support') { this.finishSupport(code, line); return }
       if (this.operation.startsWith('assist-')) { this.finishAssist(code, line); return }
       if (this.operation === 'check') {
         this.frameworkUpdate = ''
@@ -372,6 +508,13 @@ export default {
     },
     suspend(unload) {
       this.hidden = true
+      this.stopPaymentTimer()
+      if (unload) this.closeEditor()
+      if (!unload && this.operation === 'support') {
+        clearInterval(this.timer)
+        this.timer = null
+        return
+      }
       this.stopAssistTimer()
       if (this.queued === 'assist-close') return
       if (this.operation === 'assist-close' || this.operation === 'assist-allow') {
@@ -386,6 +529,7 @@ export default {
     },
     resume() {
       this.hidden = false
+      this.watchPayment()
       if (this.view === 'assist' && !this.busy) this.run('assist-poll')
       this.watchWorker()
     }

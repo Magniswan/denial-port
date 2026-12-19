@@ -25,7 +25,6 @@ $stage = Join-Path $root ("build/installer-{0}-{1}" -f $package.version,[guid]::
 $cliVersion = (Get-Content -LiteralPath "$cliRoot/package.json" -Raw -Encoding UTF8 | ConvertFrom-Json).version
 if ($cliVersion -ne $package.devDependencies.'aiot-vue-cli') { throw 'Unexpected Falcon CLI version' }
 [void](New-Item -ItemType Directory -Path $stage,"$stage/assets","$stage/libs",$dist -Force)
-Copy-Item -LiteralPath "$project/support/feedback.png","$project/support/donate.png" -Destination "$stage/assets"
 Copy-Item -LiteralPath "$project/src" -Destination $stage -Recurse -Force
 Copy-Item -LiteralPath "$root/catalog/changelog.json" -Destination "$stage/src/changelog.json" -Force
 Copy-Item -LiteralPath "$project/package.json" -Destination $stage -Force

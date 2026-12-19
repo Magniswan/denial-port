@@ -3,7 +3,7 @@ set -eu
 set -o pipefail
 umask 077
 assets=$1 root=$2 mode=$3 legacy=$4 selection=${5:-}
-case "$mode" in apps|install|repair|update|remove|status|desktop|probe|check|launcher|history|storage|uninstall|purge|assist-open-900|assist-open-3600|assist-open-14400|assist-open-43200|assist-open-86400|assist-close|assist-allow-????????????????|assist-poll) ;; *) exit 2 ;; esac
+case "$mode" in apps|install|repair|update|remove|status|desktop|probe|check|launcher|history|support|storage|uninstall|purge|assist-open-900|assist-open-3600|assist-open-14400|assist-open-43200|assist-open-86400|assist-close|assist-allow-????????????????|assist-poll) ;; *) exit 2 ;; esac
 test "$root" = "$(sed -n 's/^DENIAL_INSTALL_ROOT=//p' "$assets/install-profile.conf")"
 test "$(cd "$root" && pwd -P)" = "$root"
 for dir in releases packages downloads; do
@@ -65,6 +65,10 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 case "$mode" in
+    support)
+        "$helper" support "$root" <&4 >"$work/details.json"
+        mv "$work/details.json" "$root/manager-details.json"
+        exit 0 ;;
     assist-*)
         "$helper" "$mode" "$root" "$(cat "$assets/launcher-version")" >"$work/details.json"
         mv "$work/details.json" "$root/manager-details.json"

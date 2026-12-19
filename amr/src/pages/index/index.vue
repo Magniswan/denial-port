@@ -22,13 +22,55 @@
       <div v-if="busy && transfer" class="button secondary" @click="stop"><text class="secondary-text">{{ stopping ? '正在停止' : '停止' }}</text></div>
     </div>
     </div>
-    <div v-else-if="view === 'feedback' || view === 'donate'" :class="compact ? 'scan column' : 'scan'">
-      <image v-if="view === 'feedback'" class="qr" src="assets/feedback.png" resize="contain" />
-      <image v-else class="qr" src="assets/donate.png" resize="contain" />
+    <div v-else-if="view === 'feedback'">
+      <div class="brand">
+        <div class="accent"></div>
+        <text class="detail-title">意见反馈</text>
+        <text class="version">{{ supportHint || (sent ? '已提交' : feedbackText.length + ' / 1000') }}</text>
+      </div>
+      <div v-if="!sent">
+        <div class="entry" @click="editField('feedbackText')">
+          <text :class="feedbackText ? 'entry-text' : 'entry-hint'">{{ feedbackText || '点此填写遇到的问题或建议' }}</text>
+        </div>
+        <div :class="compact ? 'column' : 'actions'">
+          <div class="button secondary" @click="leaveSupport"><text class="secondary-text">返回</text></div>
+          <div class="button support" @click="editField('contact')"><text class="secondary-text">{{ contact ? contact.slice(0, 16) : '联系方式（选填）' }}</text></div>
+          <div class="button primary" @click="sendSupport('feedback')"><text class="primary-text">{{ available ? '提交反馈' : '提交中…' }}</text></div>
+        </div>
+      </div>
+      <div v-else>
+        <text class="thanks">谢谢，已收到你的反馈 · #{{ sent }}</text>
+        <div class="actions"><div class="button primary" @click="leaveSupport"><text class="primary-text">完成</text></div></div>
+      </div>
+    </div>
+    <div v-else-if="view === 'donate' && !payment">
+      <div class="brand">
+        <div class="accent"></div>
+        <text class="detail-title">捐赠支持</text>
+        <text class="version">{{ supportHint || '完全自愿，不影响使用' }}</text>
+      </div>
+      <div class="actions">
+        <div :class="amount === '1' ? 'choice chosen' : 'choice'" @click="pickAmount('1')"><text class="secondary-text">¥1</text></div>
+        <div :class="amount === '5' ? 'choice chosen' : 'choice'" @click="pickAmount('5')"><text class="secondary-text">¥5</text></div>
+        <div :class="amount === '10' ? 'choice chosen' : 'choice'" @click="pickAmount('10')"><text class="secondary-text">¥10</text></div>
+        <div :class="amount === '1' || amount === '5' || amount === '10' ? 'choice' : 'choice chosen'" @click="editField('amount')"><text class="secondary-text">自定义</text></div>
+      </div>
+      <div :class="compact ? 'column' : 'actions'">
+        <div class="button secondary" @click="leaveSupport"><text class="secondary-text">返回</text></div>
+        <div :class="method === 'wxpay' ? 'button chosen' : 'button secondary'" @click="pickMethod('wxpay')"><text class="secondary-text">{{ method === 'wxpay' ? '✓ 微信' : '微信' }}</text></div>
+        <div :class="method === 'alipay' ? 'button chosen' : 'button secondary'" @click="pickMethod('alipay')"><text class="secondary-text">{{ method === 'alipay' ? '✓ 支付宝' : '支付宝' }}</text></div>
+        <div class="button primary" @click="sendSupport('donate')"><text class="primary-text">{{ available ? '生成付款码  ¥' + amount : '生成中…' }}</text></div>
+      </div>
+    </div>
+    <div v-else-if="view === 'donate' && payment" :class="compact ? 'scan column' : 'scan'">
+      <image v-if="!payment.paid" :key="payment.id" class="qr" :src="payment.qr" resize="contain" />
       <div class="scan-copy">
-        <text class="detail-title">{{ view === 'feedback' ? '意见反馈' : '捐赠支持' }}</text>
-        <text class="assist-body">{{ view === 'feedback' ? '用手机扫码填写问题或建议' : '用手机扫码自愿捐赠，不影响使用' }}</text>
-        <div class="button secondary" @click="back"><text class="secondary-text">返回</text></div>
+        <text class="detail-title">{{ payment.paid ? '捐赠成功' : method === 'wxpay' ? '微信扫码' : '支付宝扫码' }} · ¥{{ amount }}</text>
+        <text class="assist-body">{{ supportHint }}</text>
+        <div class="actions">
+          <div class="button secondary" @click="leaveSupport"><text class="secondary-text">{{ payment.paid ? '完成' : '返回' }}</text></div>
+          <div v-if="!payment.paid" class="button support" @click="sendSupport('status')"><text class="secondary-text">{{ busy ? '查询中' : '查询到账' }}</text></div>
+        </div>
       </div>
     </div>
     <div v-else-if="view === 'assist'" class="details">
@@ -60,10 +102,8 @@
             <div v-if="available && installed" class="button secondary" @click="updateFramework"><text class="secondary-text">更新框架</text></div>
             <div v-if="available" class="button secondary" @click="run('launcher')"><text class="secondary-text">更新启动器</text></div>
             <div v-if="available" class="button secondary" @click="show('history')"><text class="secondary-text">更新日志</text></div>
-          </div>
-          <div v-if="available" class="actions">
-            <div class="button secondary" @click="show('feedback')"><text class="secondary-text">意见反馈</text></div>
-            <div class="button support" @click="show('donate')"><text class="secondary-text">捐赠支持</text></div>
+            <div v-if="available" class="button secondary" @click="show('feedback')"><text class="secondary-text">意见反馈</text></div>
+            <div v-if="available" class="button support" @click="show('donate')"><text class="secondary-text">捐赠支持</text></div>
           </div>
           <div v-if="available" class="rotation">
             <text class="summary">屏幕方向（退出桌面后重新进入生效）</text>
@@ -135,6 +175,11 @@ export default manager
 .message { margin-top: 5px; color: #e5f1ec; font-size: 15px; lines: 2; text-overflow: ellipsis; }
 .rotation { flex-direction: column; align-items: flex-start; }
 .actions { flex-direction: row; align-items: flex-start; }
+.entry { padding: 9px 14px; height: 64px; border-radius: 10px; background-color: #243c35; margin-top: 4px; margin-bottom: 5px; justify-content: center; }
+.entry-text { color: #f2faf6; font-size: 17px; lines: 2; text-overflow: ellipsis; }
+.entry-hint { color: #aac6bc; font-size: 17px; }
+.thanks { color: #b1e8ce; font-size: 20px; margin-top: 12px; margin-bottom: 12px; }
+.choice { min-width: 58px; margin-right: 8px; margin-top: 6px; margin-bottom: 6px; height: 44px; padding: 0px 12px; border-radius: 8px; align-items: center; justify-content: center; background-color: #30463e; }
 .scan { flex-direction: row; align-items: center; justify-content: center; }
 .qr { width: 156px; height: 156px; }
 .scan-copy { margin-left: 18px; margin-top: 6px; align-items: flex-start; }
@@ -144,6 +189,7 @@ export default manager
 .primary-text { color: #102f24; font-size: 18px; }
 .secondary { background-color: #30463e; }
 .secondary-text { color: #edf7f0; font-size: 17px; }
+.chosen { background-color: #17675b; border-color: #8ce7c1; border-width: 2px; }
 .danger { background-color: #77413e; }
 .detail-title { color: #f2faf6; font-size: 22px; lines: 1; margin-bottom: 4px; }
 .note-title { color: #edf7f0; font-size: 17px; margin-top: 4px; }
