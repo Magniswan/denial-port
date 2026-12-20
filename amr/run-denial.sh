@@ -343,6 +343,11 @@ if [ -x "$assets/bluetooth-audio/bin/pipewire" ]; then
 else
     start_audio
 fi
+# 设置 / 触屏改音量只动 PipeWire sink，后台把硬件音量同步成同一值
+if [ -x "$assets/pen-system-volume.sh" ]; then
+    "$assets/pen-system-volume.sh" watch >/dev/null 2>&1 &
+    volume_watch=$!
+fi
 activate_bluetooth "$bluetooth_journal"
 if [ "$pen_ondemand" = 1 ] &&
     [ -w "$cpu_policy/scaling_governor" ] &&
@@ -372,5 +377,6 @@ compositor_status=0
     "$denial" --device "$card" --wayland --no-xwayland --no-polkit-agent \
     --flutter-bundle "$bundle" "$@" || compositor_status=$?
 # 会话内只调了桌面音量，退出时把最终值写回固件，原厂应用才能延续
+[ -n "${volume_watch:-}" ] && kill "$volume_watch" 2>/dev/null || :
 "$assets/pen-system-volume.sh" sync-firmware >/dev/null 2>&1 || :
 exit "$compositor_status"

@@ -79,8 +79,10 @@ write_level() {
     elif [ "${DENIAL_VOLUME_PULSE_ONLY:-}" = 1 ] ||
          { [ -z "${DENIAL_VOLUME_PULSE_ONLY:-}" ] &&
            [ -n "$(ls -d /userdisk/denial/run/pipewire.*/pulse/native 2>/dev/null | head -1)" ]; }; then
-        # 会话进行中只改桌面音量：固件音量会和 ALSA 混音器互相覆盖，
-        # 表现为按键后数值来回跳。退出会话时再统一同步。
+        # 会话里除了改桌面音量，也要同步硬件增益（hal-audio / spk_volume）；
+        # 否则桌面到 100% 时硬件仍停在低档，声音很小。硬件写入走后台队列，
+        # 按键步进只读桌面音量、不回读固件值，避免数值来回跳。
+        queue_firmware "$value"
         printf '%s\n' "$value" >"$last.next" && mv -f "$last.next" "$last" || :
     else
         queue_firmware "$value"
@@ -105,9 +107,34 @@ read_desktop_level() {
     printf '%s\n' "$level"
 }
 
+# 设置 / 触屏改音量只动 PipeWire sink，这里轮询并把硬件增益同步成同一值，
+# 让设备音量与桌面显示一致；桌面会话结束（socket 消失）时自动退出。
+watch_desktop_level() {
+    previous=
+    while :; do
+        target=$(pulse_target) || exit 0
+        socket=${target%% *}
+        sink=${target#* }
+        level=$(PULSE_SERVER="unix:$socket" timeout -k 1 2 pactl list sinks 2>/dev/null |
+            awk -v sink="$sink" '$1 == "Name:" && $2 == sink { found = 1 }
+                found && /Volume:/ { if (match($0, /[0-9]+%/)) { print substr($0, RSTART, RLENGTH - 1); exit } }')
+        case "$level" in ''|*[!0-9]*) level= ;; esac
+        if [ -n "$level" ] && [ "$level" != "$previous" ]; then
+            previous=$level
+            queue_firmware "$level"
+            if [ "$level" -gt 0 ]; then
+                mkdir -p "${last%/*}"
+                printf '%s\n' "$level" >"$last.next" && mv -f "$last.next" "$last" || :
+            fi
+        fi
+        sleep 1
+    done
+}
+
 case "${1:-}" in
     get) read_level ;;
     get-desktop) read_desktop_level ;;
+    watch) watch_desktop_level ;;
     sync-firmware)
         value=$(cat "$last" 2>/dev/null) || exit 0
         case "$value" in ''|*[!0-9]*) exit 0 ;; esac
