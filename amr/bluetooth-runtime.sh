@@ -130,8 +130,14 @@ suspend_stock_bluetooth_audio() (
         *) echo 'DENIAL_AUDIO unknown BlueALSA owner' >&2; return 1 ;;
     esac
     guardian=$(awk '{ print $4 }' "/proc/$parent/stat") || return 1
-    [ "$(readlink "/proc/$guardian/exe")" = /usr/bin/guardian_run ] || return 1
-    tr '\000' '\n' <"/proc/$guardian/cmdline" | grep -Fxq /usr/bin/runBlueAlsa || return 1
+    # guardian_run 在 melon 上是 busybox 脚本（exe 指向 /usr/bin/busybox），
+    # 只看 exe 会误判成不认识的原厂布局而放过它，原厂 bluealsa 继续占着 A2DP
+    # 端点，PipeWire 只剩 HFP（蓝牙耳机无声）。按 cmdline 判断。
+    if ! tr '\000' '\n' <"/proc/$guardian/cmdline" | grep -Fxq /usr/bin/guardian_run ||
+        ! tr '\000' '\n' <"/proc/$guardian/cmdline" | grep -Fxq /usr/bin/runBlueAlsa; then
+        echo 'DENIAL_BLUETOOTH stock audio guardian mismatch; leaving it running' >&2
+        return 0
+    fi
     started=$(awk '{ print $22 }' "/proc/$guardian/stat") || return 1
     [ -n "$started" ] || return 1
     printf '%s %s\n' "$guardian" "$started" >"$1.tmp" && mv -f "$1.tmp" "$1" || return 1

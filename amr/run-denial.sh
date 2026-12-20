@@ -179,7 +179,7 @@ fi
 export DENIAL_COMPOSITOR_BINARY=$assets/denial-command.sh
 export DENIAL_PORT_COMPOSITOR=$denial DENIAL_PORT_LOADER=$loader DENIAL_PORT_LIBRARY_PATH=$library_path
 unset DENIAL_PEN_SYSTEM_HELPER
-if [ "$pen_systemPower" = 1 ]; then export DENIAL_PEN_SYSTEM_HELPER=$assets/pen-system.sh; fi
+if [ "${pen_systemPower:-0}" = 1 ]; then export DENIAL_PEN_SYSTEM_HELPER=$assets/pen-system.sh; fi
 chmod 700 "$DENIAL_COMPOSITOR_BINARY"
 # The launcher resolves current before starting us. Keep persistent font links
 # usable when a later update or app change prunes that physical release.
@@ -337,8 +337,9 @@ bluetooth_journal=${DENIAL_SESSION_RELEASED%/*}/bluetooth
 prepare_bluetooth "$bluetooth_journal"
 diagnostic_stage audio_setup
 if [ -x "$assets/bluetooth-audio/bin/pipewire" ]; then
-    suspend_stock_bluetooth_audio "$bluetooth_journal.bluealsa"
-    start_pipewire
+    suspend_stock_bluetooth_audio "$bluetooth_journal.bluealsa" ||
+        echo 'DENIAL_AUDIO stock Bluetooth audio left as is' >&2
+    start_pipewire || echo 'DENIAL_AUDIO PipeWire unavailable; desktop starts without it' >&2
 else
     start_audio
 fi
@@ -370,4 +371,6 @@ compositor_status=0
 "$loader" --inhibit-cache --preload "$preload" --library-path "$library_path" \
     "$denial" --device "$card" --wayland --no-xwayland --no-polkit-agent \
     --flutter-bundle "$bundle" "$@" || compositor_status=$?
+# 会话内只调了桌面音量，退出时把最终值写回固件，原厂应用才能延续
+"$assets/pen-system-volume.sh" sync-firmware >/dev/null 2>&1 || :
 exit "$compositor_status"

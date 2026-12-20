@@ -101,7 +101,11 @@ def stage_device(args, p, apps, work, parts):
                  "pen-hardware", "bluetooth-runtime", "pipewire-runtime"):
         install(ROOT / "amr" / (name+".sh"), tree / (name+".sh"), 0o755)
     install(ROOT / "tools/upower-service.sh", tree / "services/upower-service.sh", 0o755)
-    install(CATALOG / ("prepare-"+gpu+".sh"), tree / "prepare-device.sh", 0o755)
+    prepare = p.get("prepare") or ("catalog/prepare-" + gpu + ".sh")
+    prepare_path = (ROOT / prepare).resolve()
+    if ROOT not in prepare_path.parents or not prepare_path.is_file():
+        raise ValueError("Invalid prepare script: " + str(prepare))
+    install(prepare_path, tree / "prepare-device.sh", 0o755)
     (tree / "release.json").write_text(json.dumps(p, indent=2)+"\n")
     subprocess.run([args.cxx, "-std=c++17", "-O2", "-static", "-s", "-include",
                     tree/"device-profile.h", ROOT/"amr/display-session.cpp", "-o", tree/"display-session"], check=True)

@@ -22,7 +22,7 @@ def validate_hardware(p):
     if (not isinstance(h, dict) or set(h) != keys or any(type(h[k]) is not bool for k in flags)
             or h["gpu"] not in ("orange", "y02") or h["wifi"] not in ("bes2600", "generic")
             or type(h["aacRate"]) is not int or h["volume"] not in ("firmware", "none") or h["aacRate"] not in (0, 44100, 48000)
-            or not all(re.fullmatch(r"[a-zA-Z0-9_-]+", h[k]) for k in ("home", "power"))
+            or not all(re.fullmatch(r"[a-zA-Z0-9_.-]+", h[k]) for k in ("home", "power"))
             or not re.fullmatch(r"[a-zA-Z0-9_ -]+", h["powerName"])
             or not re.fullmatch(r"[a-zA-Z0-9_.,+-]+", p["compatible"])
             or not re.fullmatch(r"[a-zA-Z0-9_.+-]+", p["kernel"])
@@ -85,6 +85,9 @@ def load_catalog(root=CATALOG):
                 or not names(profile["apps"]) or not set(profile["apps"]) <= apps.keys()
                 or set(base).intersection(profile["apps"])):
             raise ValueError(f"Invalid or ambiguous device profile: {path.name}")
+        if "prepare" in profile and not re.fullmatch(
+                r"catalog/prepare-[a-z0-9-]+\.sh", profile["prepare"]):
+            raise ValueError(f"Invalid prepare script: {path.name}")
         targets.add(target)
         abi = json.loads((root / "launcher-abis" / (profile["launcherAbi"] + ".json")).read_bytes())
         if profile["arch"] not in abi["kernelArches"]:

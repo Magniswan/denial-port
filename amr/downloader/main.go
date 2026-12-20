@@ -25,7 +25,9 @@ import (
 	"time"
 )
 
-const origin = "https://cb.tesbin.top"
+// 默认目录服务。自建镜像或本机测试时可用
+// -ldflags "-X main.origin=<地址>" 覆盖，默认行为不变。
+var origin = "https://cb.tesbin.top"
 
 var digest = regexp.MustCompile("^[a-f0-9]{64}$")
 var ident = regexp.MustCompile("^[a-z0-9][a-z0-9.-]{0,63}$")
