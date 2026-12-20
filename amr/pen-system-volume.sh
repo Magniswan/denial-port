@@ -85,7 +85,9 @@ write_level() {
         queue_firmware "$value"
         printf '%s\n' "$value" >"$last.next" && mv -f "$last.next" "$last" || :
     else
-        queue_firmware "$value"
+        # 会话外（或没有 PipeWire）保持同步写入，返回值即最新固件音量。
+        timeout -k 1 5 "$audio" --volume_set="$value" >/dev/null
+        timeout -k 1 2 "$sysconfig" spk_volume "$value" >/dev/null
     fi
     if [ "$value" -gt 0 ]; then
         mkdir -p "${last%/*}"
@@ -110,7 +112,26 @@ read_desktop_level() {
 # 设置 / 触屏改音量只动 PipeWire sink，这里轮询并把硬件增益同步成同一值，
 # 让设备音量与桌面显示一致；桌面会话结束（socket 消失）时自动退出。
 watch_desktop_level() {
-    previous=
+    # 等 PipeWire 的 sink 就绪：刚启动时可能还没有 sink，此时初始化会落空，
+    # 之后 sink 以默认值出现又会被当成用户音量写回固件。
+    attempt=0
+    while [ "$attempt" -lt 15 ]; do
+        pulse_target >/dev/null 2>&1 && break
+        attempt=$((attempt + 1))
+        sleep 1
+    done
+    sleep 2
+    # 进入桌面时先以设备（固件）音量为准初始化桌面音量：用户可能刚在原厂桌面
+    # 把音量调到 0 或其它值，桌面不能沿用上一次的旧值。
+    initial=$(read_level 2>/dev/null || :)
+    if [ -n "$initial" ]; then
+        sync_pulse "$initial" || :
+        previous=$initial
+        sleep 2
+        sync_pulse "$initial" || :
+    else
+        previous=
+    fi
     while :; do
         target=$(pulse_target) || exit 0
         socket=${target%% *}

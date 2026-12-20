@@ -42,3 +42,22 @@ X6 Pro（YDPX6-2）实机只读采集，2026-12-12。不含序列号、MAC 等�
 - 用新分包结构（compositor / device-session / shell-aot 等拆分）构建并复测
 - 蓝牙耳机出声（A2DP）与 FluffyChat 在桌面启动时的文字
 - upower / systemPower / sessionAuth / ondemand 当前均为关闭，未在 melon 验收
+
+## 已知问题（本次未在 port 层修复）
+
+- **PiliPlus 播放页时间与分段文字不显示**：`_VideoTime` 用 `fontFamily: Monospace`
+  直接画 Paragraph，而该字族未在 PiliPlus 的 FontManifest 注册；属上游 PiliPlus /
+  Flutter 字体问题，不在本仓库改动范围，用户确认由上游处理。
+- **全屏应用里的底部手势条与返回**：壳在应用全屏时主动收起 pill
+  （denialwm/denial #418、#419），第一次底部上滑只唤出 pill，再滑动才回桌面；
+  左/右边缘返回手势仍可用（会向聚焦窗口发 KEY_BACK）。可在 `run-denial.sh` 设
+  `DENIAL_MOBILE_DEFAULT_FULLSCREEN=0` 让新开应用不全屏（代价是应用区少 48px 状态栏），
+  该开关未在新分包结构上复测。
+- **FluffyChat 无文字**：仅当从 SSH 等会话 mount namespace 之外启动时缺字体
+  （session-fonts.sh 的 /usr/share/fonts 绑定只在会话内）；从桌面启动正常。
+- **蓝牙耳机 A2DP**：修复了原厂 `guardian_run` 是 busybox 脚本导致的识别失败，
+  待在新分包结构上复测出声。
+- **幽灵点击**：来自 `/userdisk/ssh/screen-keepalive.sh` 的 `hal-screen keep`
+  （每次调用注入一次触摸，每 20 秒一次），已禁用该脚本；不是 Denial 自身行为。
+- **`tools/test-pen-volume.sh` 依赖本机 `build/libydhal_devices.so`** 的 SHA-256，
+  没有该文件的构建环境会在最后一步失败（测试环境依赖，非脚本回归）。
