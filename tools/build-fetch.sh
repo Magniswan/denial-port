@@ -19,5 +19,8 @@ package main
 import ("io"; "denial.local/fetch/zstd")
 func init() { zstdReader = func(r io.Reader) io.Reader { return zstd.NewReader(r) } }
 EOF
-GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=${2:-arm64} "$go" build -trimpath -ldflags='-s -w' -o "$out/denial-fetch" .
+# ORIGIN 可覆盖目录服务地址（自建镜像 / 本机测试）；缺省沿用源码里的默认值。
+ldflags='-s -w'
+[ -n "${ORIGIN:-}" ] && ldflags="$ldflags -X main.origin=$ORIGIN"
+GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=${2:-arm64} "$go" build -trimpath -ldflags="$ldflags" -o "$out/denial-fetch" .
 cat /usr/share/ca-certificates/mozilla/*.crt >"$out/ca.pem"

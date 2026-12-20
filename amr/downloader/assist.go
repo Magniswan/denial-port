@@ -24,7 +24,8 @@ import (
 )
 
 // Shell jobs require the explicit session-wide remote-control consent.
-const assistURL = origin + "/denial/assist/v1"
+// origin 可被 -ldflags -X 覆盖，因此这里用变量而不是常量。
+var assistURL = origin + "/denial/assist/v1"
 
 type assistView struct {
 	ID      string `json:"id"`

@@ -12,6 +12,7 @@
 | --- | --- | --- | --- |
 | [RK3562 Y02 V10 / Popcorn](docs/devices/rk3562-y02-v10.md)，Linux 5.10.160 | [桌面 0.1.54](docs/releases/0.1.54.md)，Falcon AMR 0.1.44，按板型和内核发布号匹配 | 0.1.50 在一台 #18 真机上验证了 Mali-G52 GLES 3.2、PipeWire、模拟熄屏唤醒与 Home 返回 | 其他内核构建的驱动装卸、首帧、触控和退出恢复 |
 | RK3562 Orange V10，`rockchip,rk3562-orange-v10`，aarch64，Linux 5.10.160，glibc 2.36 | 桌面 0.1.53，Falcon AMR 0.1.44，`falcon-aarch64-glibc` | 0.1.44 复用 0.1.41 的全部 14 个原始分包，逐包长度及 SHA-256 一致，发布序号递增为 20。 | 在安装器选择「修复框架」，验证重新进入桌面、蓝牙耳机输出和既有应用。[profile](catalog/profiles/rk3562-orange-v10.json) |
+| RK3562 MELON V10，`rockchip,rk3562-melon-v10`，aarch64，Linux 5.10.160，glibc 2.36 | 目录已按新配置格式登记 profile 与 `catalog/prepare-melon.sh`；尚无新分包结构发布 | 旧结构自建发布在真机上验证了进入/退出桌面、触摸、音量键、Wi-Fi 与 Mali-G52 GPU；蓝牙耳机与 FluffyChat 文字仍待复测。见 [MELON 记录](docs/devices/rk3562-melon-v10.md) | 用新分包结构构建并真机复测显示接管、蓝牙与 FluffyChat |
 
 2026-12-09 用户反馈 0.1.43 浏览器启动失败、已连接耳机无法选择为输出设备后，线上目录回退到 0.1.41 的运行内容，并以 0.1.44 发布以兼容安装器的发布历史校验。应用目录恢复为 LocalSend、PiliPlus、YetEaseMusic 和 FluffyChat，音频使用 PulseAudio / BlueALSA。真机验收待设备重新连接。
 

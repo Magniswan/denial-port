@@ -107,7 +107,9 @@ if [ ! -f "$root/.migration-complete" ]; then
     done
     # Rebind the generated font link; user font directories are preserved.
     if [ -L "$root/data/fonts" ]; then
-        ln -sfn "$root/current/runtime/share/fonts" "$root/data/fonts"
+        # busybox 的 ln 在目标是目录软链时会跟进去，先删再建才幂等
+        rm -f "$root/data/fonts"
+        ln -s "$root/current/runtime/share/fonts" "$root/data/fonts"
     fi
     : >"$root/.migration-complete"
 fi

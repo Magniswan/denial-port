@@ -33,6 +33,23 @@ class CatalogTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_device(profiles, apps, "aarch64", kernel, ids)
 
+    def test_melon_profile_matches_and_has_own_prepare(self):
+        profiles, apps = load_catalog()
+        board = ["rockchip,rk3562-melon-v10", "rockchip,rk3562"]
+        target = check_device(profiles, apps, "aarch64", "5.10.160", board, "rk3562-melon-v10")
+        self.assertEqual(target["compatible"], "rockchip,rk3562-melon-v10")
+        self.assertEqual(target["hardware"]["gpu"], "orange")
+        self.assertIn("prepare", target)
+        script = Path(__file__).resolve().parent.parent / target["prepare"]
+        self.assertTrue(script.is_file())
+        # prepare 只认自己的板型（通过生成的 device-profile.sh 的 pen_matches）
+        self.assertIn("pen_matches", script.read_text())
+        with self.assertRaises(ValueError):
+            check_device(profiles, apps, "aarch64", "5.10.160", board, "rk3562-orange-v10")
+        with self.assertRaises(ValueError):
+            check_device(profiles, apps, "aarch64", "5.10.160",
+                         ["rockchip,rk3562-melon-v100", "rockchip,rk3562"], "rk3562-melon-v10")
+
     def test_profile_generates_supervisor_and_shell_for_new_board(self):
         profiles, apps = load_catalog()
         board = copy.deepcopy(profiles["rk3562-y02-v10"])

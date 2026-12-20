@@ -1,0 +1,56 @@
+name: CI
+
+# 本仓库的桌面/启动器产物依赖厂商工具链、Falcon JSAPI SDK 与 WSL，
+# 无法在托管环境重现；这里跑的是**不需要厂商输入**的全部校验与夹具测试，
+# 包括设备目录（profile）、组包、安装迁移、诊断、面板触控与启动器逻辑。
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: false
+
+      - name: 设备目录、协议与板级 prepare 脚本
+        run: python3 catalog/test_catalog.py
+
+      - name: 组包夹具（compose-release）
+        run: python3 tools/test-compose-release.py
+
+      - name: 安装、升级、迁移与损坏恢复
+        run: python3 tools/test-installation.py
+
+      - name: 桌面与安装器诊断运行时
+        run: python3 tools/test-diagnostic-runtime.py
+
+      - name: 面板可见区域与触控端点
+        run: python3 tools/test-panel-profile.py amr/panel-profile.awk
+
+      - name: 启动器管理流程
+        run: node tools/test-launcher.mjs
+
+      # test-launcher-management.py 需要 dist/ 下已构建的 AMR（依赖厂商工具链，
+      # 不在仓库内），因此只在本地/带产物的环境运行；这里跑下载器自身的测试。
+      - name: 下载器（Go）
+        run: |
+          cd amr/downloader
+          GO111MODULE=off go test .
